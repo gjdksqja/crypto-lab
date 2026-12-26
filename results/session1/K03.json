@@ -1,0 +1,79 @@
+{
+  "scenario_id": "K03",
+  "title": "DB에서 한 항목만 변경하면 복호화 거부, 막힌 단계 확인",
+  "started_at": "2026-12-26T09:52:10.431295+00:00",
+  "steps": [
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "field_name",
+      "actor": "alice",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [
+        "unwrap:tenant-a-kek:v1"
+      ],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "record_id",
+      "actor": "alice",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [
+        "unwrap:tenant-a-kek:v1"
+      ],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "nonce+ct (같은 회사 다른 문서에서 복사)",
+      "actor": "alice",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [
+        "unwrap:tenant-a-kek:v1"
+      ],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "tenant_id",
+      "actor": "ben",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "dek_id (회사 B 의 DEK)",
+      "actor": "alice",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "DB 한 항목 변경 후 조회",
+      "changed": "fmt_ver",
+      "actor": "alice",
+      "status": 500,
+      "reason_code": "DECRYPT_FAILED",
+      "kms_ops": [],
+      "response_has_value": false,
+      "readable_after_restore": true
+    },
+    {
+      "step": "doc_no 만 변경 후 새 번호로 조회 (AAD 에 없는 값)",
+      "status": 200,
+      "same_content": true
+    }
+  ],
+  "finished_at": "2026-12-26T09:52:15.695064+00:00"
+}
