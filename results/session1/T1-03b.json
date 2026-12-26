@@ -1,7 +1,7 @@
 {
   "scenario_id": "T1-03b",
   "title": "인증 실패: API 키 없음 / 틀린 키",
-  "started_at": "2026-12-26T08:51:04.734411+00:00",
+  "started_at": "2026-12-26T09:35:16.142478+00:00",
   "steps": [
     {
       "step": "GET without Authorization",
@@ -16,5 +16,5 @@
       "reason_code": "UNAUTHENTICATED"
     }
   ],
-  "finished_at": "2026-12-26T08:51:04.744795+00:00"
+  "finished_at": "2026-12-26T09:35:16.153480+00:00"
 }

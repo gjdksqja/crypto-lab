@@ -47,3 +47,10 @@ CREATE TABLE IF NOT EXISTS record (
 );
 
 CREATE INDEX IF NOT EXISTS record_tenant_idx ON record (tenant_id);
+
+-- K01: 업무 문서 번호. 회사 안에서만 유일하다 (두 회사가 같은 번호를 가질 수 있다)
+-- 기존 행은 지우지 않고 record_id로 만든 번호를 채운다. 반복 실행해도 안전하다.
+ALTER TABLE record ADD COLUMN IF NOT EXISTS doc_no TEXT;
+UPDATE record SET doc_no = 'R-' || record_id WHERE doc_no IS NULL;
+ALTER TABLE record ALTER COLUMN doc_no SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS record_doc_no_per_tenant ON record (tenant_id, doc_no);

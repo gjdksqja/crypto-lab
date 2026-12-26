@@ -1,0 +1,57 @@
+{
+  "scenario_id": "K01",
+  "title": "두 회사의 같은 문서 번호 저장, 앱 재시작 후 조회, DB 원문 0건",
+  "started_at": "2026-12-26T09:35:11.048457+00:00",
+  "steps": [
+    {
+      "step": "POST 같은 doc_no",
+      "doc_no": "D7-20261226T093510Z",
+      "status_a": 201,
+      "status_b": 201,
+      "record_id_a": "278a1107-0847-4dbc-9d9c-c3cfdb4c4cd6",
+      "record_id_b": "cc60d25d-0d7f-46bd-8bbb-093ddd77229e",
+      "dek_id_a": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "dek_id_b": "af7b50f6-c756-4c2d-b14b-c1158432f1fa"
+    },
+    {
+      "step": "POST 같은 회사에 같은 doc_no",
+      "status": 409,
+      "reason_code": "DOC_NO_CONFLICT"
+    },
+    {
+      "step": "docker compose restart app-a"
+    },
+    {
+      "step": "GET by-doc-no (재시작 후)",
+      "actor": "amy",
+      "doc_no": "D7-20261226T093510Z",
+      "status": 200,
+      "record_id": "278a1107-0847-4dbc-9d9c-c3cfdb4c4cd6",
+      "own_content": true
+    },
+    {
+      "step": "GET by-doc-no (재시작 후)",
+      "actor": "ben",
+      "doc_no": "D7-20261226T093510Z",
+      "status": 200,
+      "record_id": "cc60d25d-0d7f-46bd-8bbb-093ddd77229e",
+      "own_content": true
+    },
+    {
+      "step": "GET 회사 A 에만 있는 doc_no",
+      "actor": "bob",
+      "doc_no": "A1-20261226T093510Z",
+      "status": 404,
+      "reason_code": "RECORD_NOT_FOUND",
+      "audit_kms_ops": [],
+      "audit_result": "DENY"
+    },
+    {
+      "step": "본문 표식 검색",
+      "db_hits": 0,
+      "app_log_hits": 0,
+      "search_method_verified": true
+    }
+  ],
+  "finished_at": "2026-12-26T09:35:14.801478+00:00"
+}

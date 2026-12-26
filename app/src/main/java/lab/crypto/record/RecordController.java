@@ -24,7 +24,9 @@ import org.springframework.web.bind.annotation.RestController;
  * <pre>
  * GET  /api/health                 인증 없음
  * POST /api/records                {"field_name": "contact", "value": "..."} → 201
- * GET  /api/records/{record_id}    → 200 (같은 회사만)
+ *                                  (doc_no 는 선택. 같은 회사에 이미 있으면 409)
+ * GET  /api/records/{record_id}    → 200 (같은 회사만, 다른 회사면 403)
+ * GET  /api/records/by-doc-no/{doc_no} → 200 (내 회사에서만 찾음, 없으면 404)
  * </pre>
  */
 @RestController
@@ -39,7 +41,7 @@ public class RecordController {
         this.props = props;
     }
 
-    public record CreateRequest(String fieldName, String value) {
+    public record CreateRequest(String docNo, String fieldName, String value) {
     }
 
     @GetMapping("/health")
@@ -51,11 +53,16 @@ public class RecordController {
     @ResponseStatus(HttpStatus.CREATED)
     public CreatedRecord create(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor,
             @RequestBody CreateRequest req) {
-        return records.create(actor, req.fieldName(), req.value());
+        return records.create(actor, req.docNo(), req.fieldName(), req.value());
     }
 
     @GetMapping("/records/{recordId}")
     public ReadRecord read(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable UUID recordId) {
         return records.read(actor, recordId);
+    }
+
+    @GetMapping("/records/by-doc-no/{docNo}")
+    public ReadRecord readByDocNo(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable String docNo) {
+        return records.readByDocNo(actor, docNo);
     }
 }

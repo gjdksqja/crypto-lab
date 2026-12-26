@@ -93,6 +93,7 @@
 |---|---|---|---|
 | record_id | UUID PK | `e2fce8ba-3a20-…` | 앱이 암호화 전에 생성 |
 | tenant_id | TEXT FK | `tenant-a` | 인가 확인 + AAD |
+| doc_no | TEXT | `D7` | 업무 문서 번호. (tenant_id, doc_no)가 유일. AAD에는 없음 |
 | field_name | TEXT | `contact` | AAD |
 | dek_id | UUID FK | `4c3003a8-…` | 어느 DEK로 암호화했나 |
 | fmt_ver | SMALLINT | `1` | 암호문 포맷 버전 (AAD에 포함) |
@@ -153,6 +154,7 @@ Content-Type: application/json
 {"field_name": "contact", "value": "tenant-a 가상고객 0000 / 010-0000-1234"}
 ```
 
+- `doc_no`(선택): 영문·숫자로 시작, `[A-Za-z0-9_-]` 최대 64자. 생략하면 `R-<record_id>`
 - `field_name`: 소문자로 시작, `[a-z0-9_]` 최대 32자
 - `value`: UTF-8 최대 4096바이트
 
@@ -160,11 +162,11 @@ Content-Type: application/json
 
 ```json
 // 201 Created  (POST)
-{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "field_name": "contact",
+{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "doc_no": "D7", "field_name": "contact",
  "dek_id": "4c3003a8-…", "dek_generation": 1, "kek_name": "tenant-a-kek", "kek_version": 1}
 
-// 200 OK  (GET /api/records/{record_id})
-{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "field_name": "contact",
+// 200 OK  (GET /api/records/{record_id}, GET /api/records/by-doc-no/{doc_no})
+{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "doc_no": "D7", "field_name": "contact",
  "value": "tenant-a 가상고객 0000 / 010-0000-1234",
  "dek_id": "4c3003a8-…", "dek_generation": 1, "kek_name": "tenant-a-kek", "kek_version": 1}
 
@@ -179,7 +181,8 @@ Content-Type: application/json
 | 400 | BAD_REQUEST | 입력 형식 오류, 잘못된 UUID |
 | 401 | UNAUTHENTICATED | API 키 없음/불일치 |
 | 403 | FORBIDDEN_TENANT | 다른 회사 레코드 |
-| 404 | RECORD_NOT_FOUND | 없는 record_id (※ 다른 회사 레코드는 403이라 존재 여부가 드러남 — 남은 문제) |
+| 404 | RECORD_NOT_FOUND | 없는 record_id, 내 회사에 없는 doc_no (※ record_id 조회는 다른 회사 레코드에 403을 주므로 존재 여부가 드러남 — 남은 문제) |
+| 409 | DOC_NO_CONFLICT | 같은 회사에 같은 doc_no가 이미 있음 |
 | 409 | DEK_EXHAUSTED | DEK 암호화 상한 도달 |
 | 500 | DECRYPT_FAILED | tag/AAD 불일치, 변조, DEK 회사 불일치 |
 | 500 | ENCRYPT_FAILED, INTERNAL_ERROR | |

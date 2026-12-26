@@ -16,6 +16,7 @@ import lab.crypto.dek.DekService.DekHandle;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,7 @@ public class RecordService {
     public static final int FMT_VER = 1;
     static final String TABLE = "record";
     private static final Pattern FIELD_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,31}$");
+    private static final Pattern DOC_NO = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
 
     private final JdbcClient jdbc;
     private final DekService deks;
@@ -47,27 +49,29 @@ public class RecordService {
         this.props = props;
     }
 
-    public record CreatedRecord(UUID recordId, String tenantId, String fieldName, UUID dekId, int dekGeneration,
+    public record CreatedRecord(UUID recordId, String tenantId, String docNo, String fieldName, UUID dekId, int dekGeneration,
             String kekName, int kekVersion) {
     }
 
-    public record ReadRecord(UUID recordId, String tenantId, String fieldName, String value, UUID dekId,
+    public record ReadRecord(UUID recordId, String tenantId, String docNo, String fieldName, String value, UUID dekId,
             int dekGeneration, String kekName, int kekVersion) {
     }
 
-    record RecordRow(UUID recordId, String tenantId, String fieldName, UUID dekId, int fmtVer, byte[] nonce,
+    record RecordRow(UUID recordId, String tenantId, String docNo, String fieldName, UUID dekId, int fmtVer, byte[] nonce,
             byte[] ct) {
     }
 
-    public CreatedRecord create(Actor actor, String fieldName, String value) {
+    /** docNo 가 null 이면 record_id 로 만든 번호를 쓴다. 같은 회사에 같은 번호가 있으면 409. */
+    public CreatedRecord create(Actor actor, String requestedDocNo, String fieldName, String value) {
         AuditEvent ev = audit.begin("record.create", actor);
         try {
-            if (fieldName == null || !FIELD_NAME.matcher(fieldName).matches() || value == null
+            if ((requestedDocNo != null && !DOC_NO.matcher(requestedDocNo).matches()) || fieldName == null || !FIELD_NAME.matcher(fieldName).matches() || value == null
                     || value.getBytes(StandardCharsets.UTF_8).length > props.maxValueBytes()) {
                 throw LabException.badRequest();
             }
             UUID recordId = UUID.randomUUID();
-            ev.target(recordId);
+            String docNo = requestedDocNo == null ? "R-" + recordId : requestedDocNo;
+            ev.target(recordId).docNo(docNo);
             DekHandle dek = deks.forEncrypt(actor.tenantId(), ev);
             try {
                 ev.dek(dek);
@@ -76,11 +80,12 @@ public class RecordService {
                 byte[] aad = Aad.build(FMT_VER, actor.tenantId(), TABLE, fieldName, recordId, dek.dekId());
                 byte[] ct = AesGcm.encrypt(dek.key(), nonce, value.getBytes(StandardCharsets.UTF_8), aad);
                 jdbc.sql("""
-                        INSERT INTO record (record_id, tenant_id, field_name, dek_id, fmt_ver, nonce, ct, created_by)
-                        VALUES (:id, :t, :f, :d, :v, :n, :c, :by)
+                        INSERT INTO record (record_id, tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct, created_by)
+                        VALUES (:id, :t, :no, :f, :d, :v, :n, :c, :by)
                         """)
                         .param("id", recordId)
                         .param("t", actor.tenantId())
+                        .param("no", docNo)
                         .param("f", fieldName)
                         .param("d", dek.dekId())
                         .param("v", FMT_VER)
@@ -89,8 +94,10 @@ public class RecordService {
                         .param("by", actor.actorId())
                         .update();
                 ev.allow();
-                return new CreatedRecord(recordId, actor.tenantId(), fieldName, dek.dekId(), dek.generation(),
+                return new CreatedRecord(recordId, actor.tenantId(), docNo, fieldName, dek.dekId(), dek.generation(),
                         dek.kekName(), dek.kekVersion());
+            } catch (DuplicateKeyException e) { // (tenant_id, doc_no) 중복. 기존 문서는 그대로 둔다
+                throw new LabException(HttpStatus.CONFLICT, ReasonCode.DOC_NO_CONFLICT);
             } catch (GeneralSecurityException e) {
                 throw new LabException(HttpStatus.INTERNAL_SERVER_ERROR, ReasonCode.ENCRYPT_FAILED);
             } finally {
@@ -104,11 +111,42 @@ public class RecordService {
         }
     }
 
+    /**
+     * 업무 문서 번호로 조회한다. 회사 조건이 SQL 안에 있으므로 다른 회사 문서는 조회 결과에 나오지 않는다.
+     * 회사는 요청 값이 아니라 인증된 사용자(actor)에서 가져온다.
+     */
+    public ReadRecord readByDocNo(Actor actor, String docNo) {
+        AuditEvent ev = audit.begin("record.read", actor);
+        try {
+            if (!DOC_NO.matcher(docNo).matches()) {
+                throw LabException.badRequest();
+            }
+            ev.docNo(docNo);
+            RecordRow r = jdbc.sql("""
+                    SELECT record_id, tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct
+                    FROM record WHERE tenant_id = :t AND doc_no = :no
+                    """)
+                    .param("t", actor.tenantId())
+                    .param("no", docNo)
+                    .query(RecordRow.class)
+                    .optional()
+                    .orElseThrow(LabException::notFound);
+            ev.target(r.recordId());
+            return decrypt(r, ev);
+        } catch (LabException e) {
+            ev.fail(e);
+            throw e;
+        } finally {
+            ev.emit();
+        }
+    }
+
+    /** 내부 식별자로 조회한다. 다른 회사 레코드면 403 으로 거부하고 감사에 남긴다. */
     public ReadRecord read(Actor actor, UUID recordId) {
         AuditEvent ev = audit.begin("record.read", actor).target(recordId);
         try {
             RecordRow r = jdbc.sql("""
-                    SELECT record_id, tenant_id, field_name, dek_id, fmt_ver, nonce, ct
+                    SELECT record_id, tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct
                     FROM record WHERE record_id = :id
                     """)
                     .param("id", recordId)
@@ -120,29 +158,33 @@ public class RecordService {
             if (!r.tenantId().equals(actor.tenantId())) {
                 throw LabException.forbiddenTenant();
             }
-            if (r.fmtVer() != FMT_VER) {
-                throw LabException.decryptFailed();
-            }
-
-            DekHandle dek = deks.forDecrypt(r.dekId(), r.tenantId(), ev);
-            try {
-                ev.dek(dek);
-                byte[] aad = Aad.build(r.fmtVer(), r.tenantId(), TABLE, r.fieldName(), r.recordId(), r.dekId());
-                byte[] plaintext = AesGcm.decrypt(dek.key(), r.nonce(), r.ct(), aad);
-                ev.allow();
-                return new ReadRecord(r.recordId(), r.tenantId(), r.fieldName(),
-                        new String(plaintext, StandardCharsets.UTF_8), dek.dekId(), dek.generation(), dek.kekName(),
-                        dek.kekVersion());
-            } catch (GeneralSecurityException e) { // 변조된 ct/nonce, AAD 불일치
-                throw LabException.decryptFailed();
-            } finally {
-                dek.destroy();
-            }
+            return decrypt(r, ev);
         } catch (LabException e) {
             ev.fail(e);
             throw e;
         } finally {
             ev.emit();
+        }
+    }
+
+    /** 인가가 끝난 행만 넘긴다. 이 메서드는 권한을 확인하지 않는다. */
+    private ReadRecord decrypt(RecordRow r, AuditEvent ev) {
+        if (r.fmtVer() != FMT_VER) {
+            throw LabException.decryptFailed();
+        }
+        DekHandle dek = deks.forDecrypt(r.dekId(), r.tenantId(), ev);
+        try {
+            ev.dek(dek);
+            byte[] aad = Aad.build(r.fmtVer(), r.tenantId(), TABLE, r.fieldName(), r.recordId(), r.dekId());
+            byte[] plaintext = AesGcm.decrypt(dek.key(), r.nonce(), r.ct(), aad);
+            ev.allow();
+            return new ReadRecord(r.recordId(), r.tenantId(), r.docNo(), r.fieldName(),
+                    new String(plaintext, StandardCharsets.UTF_8), dek.dekId(), dek.generation(), dek.kekName(),
+                    dek.kekVersion());
+        } catch (GeneralSecurityException e) { // 변조된 ct/nonce, AAD 불일치
+            throw LabException.decryptFailed();
+        } finally {
+            dek.destroy();
         }
     }
 }

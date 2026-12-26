@@ -282,15 +282,20 @@ def users() -> None:
     log(f"사용자 {len(USERS)}명 등록 (DB에는 API 키 해시만, 키 원문은 crypto-lab-secrets/api-keys.json)")
 
 
-def create_record(actor: str, value: str, field: str = "contact") -> tuple[int, dict]:
+def create_record(actor: str, value: str, field: str = "contact", doc_no: str | None = None) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
-    return http("POST", f"{APP_A}/api/records", {"field_name": field, "value": value},
+    return http("POST", f"{APP_A}/api/records", {"doc_no": doc_no, "field_name": field, "value": value},
                 headers={"Authorization": f"Bearer {key}"})
 
 
 def read_record(actor: str, record_id: str) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
     return http("GET", f"{APP_A}/api/records/{record_id}", headers={"Authorization": f"Bearer {key}"})
+
+
+def read_doc(actor: str, doc_no: str) -> tuple[int, dict]:
+    key = api_keys()[actor]["api_key"]
+    return http("GET", f"{APP_A}/api/records/by-doc-no/{doc_no}", headers={"Authorization": f"Bearer {key}"})
 
 
 def seed(per_tenant: int = 100) -> None:

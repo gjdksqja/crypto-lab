@@ -7,6 +7,7 @@ public final class ReasonCode {
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터
     public static final String RECORD_NOT_FOUND = "RECORD_NOT_FOUND";   // 404
+    public static final String DOC_NO_CONFLICT = "DOC_NO_CONFLICT";     // 409 같은 회사에 같은 문서 번호가 있음
     public static final String DEK_EXHAUSTED = "DEK_EXHAUSTED";         // 409 DEK 암호화 상한 도달
     public static final String DECRYPT_FAILED = "DECRYPT_FAILED";       // 500 tag/AAD 불일치, 무결성 실패
     public static final String ENCRYPT_FAILED = "ENCRYPT_FAILED";       // 500

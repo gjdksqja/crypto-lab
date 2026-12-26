@@ -45,6 +45,11 @@ public class AuditEvent {
         return this;
     }
 
+    public AuditEvent docNo(String docNo) {
+        fields.put("doc_no", docNo);
+        return this;
+    }
+
     public AuditEvent dek(DekHandle dek) {
         fields.put("key_id", dek.kekName());
         fields.put("key_version", dek.kekVersion());
