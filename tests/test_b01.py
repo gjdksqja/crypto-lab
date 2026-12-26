@@ -89,7 +89,7 @@ def test_b01_restore(evidence, saved):
                       needed_kek_versions=done["manifest"]["needed_kek_versions"])
         evidence.step("원본, 고정 문서와 비교", **result)
         assert done["manifest"]["tables"] == before[0]
-        assert backup.passed(result) and result["readable"] > 0
+        assert backup.verdict(result) == "complete" and result["readable"] > 0
 
         outside = {f"{c[19:-2]} -> {h}:{p}": can_connect_any(c, h, p) for c in (R_DB, R_KMS, R_APP)
                    for h, p in ((ip(KMS), 8200), (ip(DB), 5432), ("host.docker.internal", 8200), ("host.docker.internal", 8081))}

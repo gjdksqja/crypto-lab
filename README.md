@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차 완료. 3회차는 B01(짝이 맞는 백업의 복원)까지 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차 완료. 3회차는 B02(짝이 안 맞는 백업의 복원)까지 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -127,6 +127,8 @@ python scripts/lab.py restore-down
 ```
 
 `restore`는 원본을 켜 둔 채 별도 환경(앱 `127.0.0.1:8181`, 읽기만 가능)에 복원하고 원본과 비교한 결과를 보여 준다. 원본을 덮어쓰지 않는다. `restore-down`은 그 복원 환경만 지운다. 설계는 DESIGN.md 15절.
+
+키와 DB는 같은 폴더의 것을 함께 쓴다. 키만 다른 백업에서 가져와야 하면 `restore --from <DB 백업> --keys <키 백업>`으로 지정한다. 못 읽는 문서가 있으면 `partial`로 판정하고 실패 코드로 끝난다.
 
 ## 감사 로그 보기
 

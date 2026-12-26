@@ -7,7 +7,7 @@
     python scripts/lab.py grant --actor alice --tenant tenant-b --doc D7 --by manager --reason "문의 확인" --hours 1
     python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
     python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
-    python scripts/lab.py restore [--from <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
+    python scripts/lab.py restore [--from <시각>] [--keys <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -555,12 +555,13 @@ def main() -> None:
     sub.add_parser("backup", help="키와 DB 를 한 세트로 백업")
     rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
+    rs.add_argument("--keys", help="키만 다른 백업에서 가져올 때 그 폴더 이름 (부분 복구가 될 수 있음)")
     sub.add_parser("restore-down", help="복원 환경 삭제 (원본은 그대로)")
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.step in ("backup", "restore", "restore-down"):
         import backup
-        backup.main(args.step, getattr(args, "source", None))
+        backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None))
     elif args.step == "grants":
         list_grants()
     elif args.step == "grant":

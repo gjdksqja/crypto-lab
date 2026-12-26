@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import time
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -129,11 +131,14 @@ def check_files(source: Path) -> dict:
 
 # ---------------------------------------------------------------- 복원
 
-def restore(source: Path) -> dict:
-    """빈 환경에 복원한다. 원본에는 아무것도 쓰지 않는다. 비교는 compare() 가 한다."""
+def restore(source: Path, keys: Path | None = None) -> dict:
+    """빈 환경에 복원한다. 원본에는 아무것도 쓰지 않는다. 비교는 compare() 가 한다.
+    keys: 키만 다른 백업에서 가져올 때 그 폴더. 짝이 안 맞을 수 있으므로 일부러 지정할 때만 쓴다."""
     started = time.monotonic()
     manifest = check_files(source)
-    dump, snapshot = (decrypt((source / name).read_bytes()) for name in (DB_FILE, KEY_FILE))
+    if keys:
+        check_files(keys)
+    dump, snapshot = decrypt((source / DB_FILE).read_bytes()), decrypt(((keys or source) / KEY_FILE).read_bytes())
     volumes = subprocess.run(["docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=crypto-lab-restore"],
                              capture_output=True, text=True, check=True).stdout.split()
     if volumes:
@@ -168,28 +173,50 @@ def restore_keys(snapshot: bytes) -> None:
 
 
 def read_all(base: str, rows: list[list[str]]) -> dict[str, tuple]:
-    """모든 문서를 그 회사 사용자로 읽는다. {record_id: (상태, 사유 코드, 원문)}. 결과는 메모리에서만 비교한다."""
-    reader = {tenant: actor for actor, tenant in reversed(lab.USERS.items())}
+    """모든 문서를 그 회사 사용자로 읽는다. {record_id: (상태, 사유 코드, 원문)}. 결과는 메모리에서만 비교한다.
+    일꾼마다 연결 하나를 계속 쓴다. 문서마다 새로 연결하면 수천 건에서 PC 의 포트가 모자란다.
+    연결이 안 되면 예외로 멈춘다. 못 읽은 것을 '문서가 다름'으로 세지 않기 위해서다."""
+    keys = lab.api_keys()
+    reader = {tenant: keys[actor]["api_key"] for actor, tenant in reversed(lab.USERS.items())}
 
-    def read(row: list[str]) -> tuple[str, tuple]:
-        status, body = lab.read_record(reader[row[1]], row[0], base=base)
-        return row[0], (status, body.get("reason_code"), body.get("value"))
+    def read(part: list[list[str]]) -> dict[str, tuple]:
+        conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=30)
+        try:
+            found = {}
+            for record_id, tenant in part:
+                conn.request("GET", f"/api/records/{record_id}", headers={"Authorization": f"Bearer {reader[tenant]}"})
+                resp = conn.getresponse()
+                body = json.loads(resp.read())
+                found[record_id] = (resp.status, body.get("reason_code"), body.get("value"))
+            return found
+        finally:
+            conn.close()
 
     with ThreadPoolExecutor(8) as pool:
-        return dict(pool.map(read, rows))
+        return {k: v for part in pool.map(read, [rows[i::8] for i in range(8)]) for k, v in part.items()}
 
 
 def compare(manifest: dict) -> dict:
     """복원한 환경을 백업 목록, 원본, 고정 문서와 비교한다."""
     keks = kek_versions(RESTORE_BAO)
+    # 데이터 키를 잠근 KEK 버전이 복원한 OpenBao 에 없는 문서. 읽어 보기 전에 DB 만으로 계산한다
+    known = ", ".join(f"({lab.quote(k)}, {v})" for k, v in keks.items())
+    no_key = set(lab.psql("SELECT r.record_id FROM record r JOIN dek d USING (dek_id) "
+                          f"LEFT JOIN (VALUES {known}) k(name, version) ON k.name = d.kek_name "
+                          "WHERE d.kek_version > coalesce(k.version, 0);", RESTORE).splitlines())
     rows = [r.split("|") for r in lab.psql("SELECT record_id, tenant_id FROM record;").splitlines()]
     original, restored = read_all(lab.APP_A, rows), read_all(RESTORE_APP, rows)
+    differ = {k for k in original if original[k] != restored[k]}
     seeds = json.loads((lab.RESULTS / "seed-manifest.json").read_text(encoding="utf-8"))
     return {
         "tables_match_manifest": db_state(RESTORE) == manifest["tables"],
         "missing_kek": [k for k, v in manifest["needed_kek_versions"].items() if keks.get(k, 0) < v],
         "documents": len(rows),
-        "documents_differ": sum(original[k] != restored[k] for k in original),
+        "documents_differ": len(differ),
+        "documents_without_key": len(no_key),
+        # 키가 없는 것으로 설명되지 않는 차이. {"원본 상태 -> 복원본 상태": 건수}
+        "differ_for_other_reason": dict(Counter(f"{original[k][:2]} -> {restored[k][:2]}" for k in differ - no_key)),
+        "readable_without_key": sum(restored.get(k, (0,))[0] == 200 for k in no_key),
         "readable": sum(v[0] == 200 for v in restored.values()),
         "unreadable_in_both": sum(original[k][0] != 200 and restored[k][0] != 200 for k in original),
         "fixed_documents": len(seeds),
@@ -198,16 +225,34 @@ def compare(manifest: dict) -> dict:
     }
 
 
-def passed(r: dict) -> bool:
-    return (r["tables_match_manifest"] and not r["missing_kek"] and r["documents_differ"] == 0
-            and r["fixed_documents_correct"] == r["fixed_documents"])
+def verdict(r: dict) -> str:
+    """complete: 원본과 같음. partial: 다른 문서가 모두 키가 없어서 못 읽는 것으로 설명됨. mismatch: 설명되지 않는 차이가 있음."""
+    if not r["tables_match_manifest"] or r["differ_for_other_reason"] or r["readable_without_key"]:
+        return "mismatch"
+    if r["missing_kek"] or r["documents_without_key"]:
+        return "partial"
+    return "complete" if r["fixed_documents_correct"] == r["fixed_documents"] else "mismatch"
 
 
 def restore_down() -> None:
     lab.compose("down", "-v", "--remove-orphans", project=RESTORE, capture=True)
 
 
-def main(step: str, source: str | None) -> None:
+def find(name: str) -> Path:
+    path = BACKUPS / name
+    if not (path / "manifest.json").exists():
+        raise SystemExit(f"[lab] 백업을 찾을 수 없습니다: {name}")
+    return path
+
+
+VERDICTS = {
+    "complete": "원본과 일치. 확인이 끝나면 restore-down",
+    "partial": "부분 복구: 키가 없어 못 읽는 문서가 있음. 서비스에 열지 말고, 짝이 맞는 키 백업을 찾으세요",
+    "mismatch": "원본과 다름. 서비스에 쓰지 마세요",
+}
+
+
+def main(step: str, source: str | None, keys: str | None = None) -> None:
     if step == "backup":
         path = backup()
         size = sum(f.stat().st_size for f in path.iterdir())
@@ -217,13 +262,15 @@ def main(step: str, source: str | None) -> None:
         lab.log("복원 환경 삭제. 원본과 백업 파일은 그대로")
     else:
         found = sorted(p for p in BACKUPS.glob("*") if (p / "manifest.json").exists() and not p.name.endswith(".partial"))
-        path = BACKUPS / source if source else (found[-1] if found else None)
-        if path is None or not (path / "manifest.json").exists():
-            raise SystemExit("[lab] 백업을 찾을 수 없습니다")
-        lab.log(f"복원 시작: {path.name}")
-        done = restore(path)
+        if not (source or found):
+            raise SystemExit("[lab] 백업이 없습니다")
+        path, key_path = find(source or found[-1].name), find(keys) if keys else None
+        lab.log(f"복원 시작: {path.name}" + (f", 키만 {keys}" if keys else ""))
+        done = restore(path, key_path)
         result = compare(done["manifest"])
         lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (읽기만 가능)")
         for k, v in result.items():
             lab.log(f"  {k}: {v}")
-        lab.log("원본과 일치. 확인이 끝나면 restore-down" if passed(result) else "원본과 다름. 서비스에 쓰지 마세요")
+        lab.log(f"판정 {verdict(result)}: {VERDICTS[verdict(result)]}")
+        if verdict(result) != "complete":
+            raise SystemExit(1)
