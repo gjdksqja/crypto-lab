@@ -1,0 +1,229 @@
+"""키와 DB 를 한 세트로 백업하고, 원본과 분리된 환경에 복원해 비교한다 (DESIGN.md 15절).
+
+`python scripts/lab.py backup | restore | restore-down` 으로 실행한다.
+암호화하지 않은 백업은 디스크에 쓰지 않는다. 메모리로 받아 바로 암호화한다 (실습 크기라서 가능하다).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+import lab
+
+BACKUPS = lab.ROOT.parent / "crypto-lab-backups"  # 저장소, 비밀 폴더와 분리. Docker 볼륨도 아니다
+PUBLIC = lab.SECRETS / "backup-public.pem"        # 비밀 아님
+PRIVATE = lab.SECRETS / "backup-private.pem"      # 복원할 때만 사용
+
+RESTORE = ("-p", "crypto-lab-restore", "-f", "compose.yaml", "-f", "compose.restore.yaml")
+RESTORE_BAO = "http://127.0.0.1:8300"
+RESTORE_APP = "http://127.0.0.1:8181"
+
+DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
+TABLES = ("tenant", "app_user", "dek", "record", "access_grant")
+
+
+# ---------------------------------------------------------------- 도구
+
+def openssl(*args: str, data: bytes = b"", key_file: Path | None = None) -> bytes:
+    """앱 이미지의 openssl 을 네트워크 없는 컨테이너에서 실행한다. 실패하면 나온 내용을 버린다."""
+    mount = ["-v", f"{key_file}:/key.pem:ro"] if key_file else []
+    out = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", *mount, "--entrypoint", "openssl",
+                          "crypto-lab-app:local", *args], input=data, capture_output=True)
+    if out.returncode:
+        raise RuntimeError(f"openssl {args[0]} 실패: exit {out.returncode}")
+    return out.stdout
+
+
+def encrypt(data: bytes) -> bytes:
+    if not PRIVATE.exists():
+        private = openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072")
+        public = openssl("req", "-x509", "-key", "/dev/stdin", "-subj", "/CN=crypto-lab-backup", "-days", "3650", data=private)
+        lab.write_secret(PRIVATE, private.decode())
+        lab.write_secret(PUBLIC, public.decode())
+        lab.log("백업 암호화 키 생성 (crypto-lab-secrets/)")
+    return openssl("cms", "-encrypt", "-binary", "-aes-256-gcm", "-outform", "DER", "-recip", "/key.pem", data=data, key_file=PUBLIC)
+
+
+def decrypt(data: bytes) -> bytes:
+    return openssl("cms", "-decrypt", "-binary", "-inform", "DER", "-inkey", "/key.pem", data=data, key_file=PRIVATE)
+
+
+def compose_bytes(*args: str, data: bytes | None = None, project: tuple[str, ...] = ()) -> bytes:
+    out = subprocess.run(["docker", "compose", *project, "exec", "-T", *args], cwd=lab.ROOT, input=data, capture_output=True)
+    if out.returncode:
+        raise RuntimeError(f"{args[1]} 실패: exit {out.returncode} {out.stderr.decode(errors='replace')[:300]}")
+    return out.stdout
+
+
+def bao_bytes(method: str, url: str, token: str, data: bytes | None = None) -> bytes:
+    req = urllib.request.Request(url, data=data, method=method, headers={"X-Vault-Token": token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read()
+
+
+def db_state(project: tuple[str, ...] = ()) -> dict[str, str]:
+    """표마다 '행 수:내용 해시'. 내용 자체는 남기지 않는다."""
+    sql = " UNION ALL ".join(f"SELECT '{t}', count(*) || ':' || md5(coalesce(string_agg(x::text, E'\\n' ORDER BY x::text), '')) "
+                             f"FROM {t} x" for t in TABLES)
+    return dict(line.split("|", 1) for line in lab.psql(sql + ";", project).splitlines())
+
+
+def kek_versions(addr: str = lab.BAO_ADDR) -> dict[str, int]:
+    return {kek: lab.kek_version(tenant, addr) for tenant, kek in lab.TENANTS.items()}
+
+
+# ---------------------------------------------------------------- 백업
+
+def backup(root: Path = BACKUPS) -> Path:
+    if not root.exists():
+        root.mkdir(parents=True)
+        if root == BACKUPS:  # 현재 사용자, SYSTEM, 관리자 그룹만
+            me = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            subprocess.run(["icacls", str(root), "/inheritance:r", "/grant:r", f"{me}:(OI)(CI)F",
+                            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True)
+    env = lab.read_env(lab.PG_ENV)
+    before = (db_state(), kek_versions())
+    dump = compose_bytes("postgres", "pg_dump", "-Fc", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"])
+    # 키는 DB 다음에 받는다. 덤프에 든 데이터 키를 풀 KEK 버전이 스냅샷에 반드시 있게 하기 위해서다
+    snapshot = bao_bytes("GET", f"{lab.BAO_ADDR}/v1/sys/storage/raft/snapshot", lab.backup_token())
+    if (db_state(), kek_versions()) != before:
+        raise RuntimeError("백업하는 동안 데이터나 키가 바뀌었습니다. 다시 실행하세요")
+    files = {DB_FILE: encrypt(dump), KEY_FILE: encrypt(snapshot)}
+    needed = lab.psql("SELECT kek_name, max(kek_version) FROM dek GROUP BY kek_name ORDER BY kek_name;").splitlines()
+    manifest = {
+        "format": 1,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "versions": {"openbao": lab.seal_status()["version"], "postgres": lab.psql("SHOW server_version;")},
+        "tables": before[0],
+        "needed_kek_versions": {k: int(v) for k, v in (r.split("|") for r in needed)},
+        "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+    }
+    target = root / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    partial = root / (target.name + ".partial")  # 다 쓴 뒤에 이름을 바꾼다. 쓰다 만 폴더를 백업으로 오해하지 않게
+    partial.mkdir()
+    for name, data in files.items():
+        (partial / name).write_bytes(data)
+    (partial / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    partial.rename(target)
+    return target
+
+
+def check_files(source: Path) -> dict:
+    """복원을 시작하기 전에 파일이 목록과 같은지 확인한다."""
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    if manifest["format"] != 1:
+        raise RuntimeError(f"모르는 백업 형식: {manifest['format']}")
+    for name in (DB_FILE, KEY_FILE):
+        if hashlib.sha256((source / name).read_bytes()).hexdigest() != manifest["files"][name]:
+            raise RuntimeError(f"백업 파일이 목록과 다릅니다: {name}")
+    return manifest
+
+
+# ---------------------------------------------------------------- 복원
+
+def restore(source: Path) -> dict:
+    """빈 환경에 복원한다. 원본에는 아무것도 쓰지 않는다. 비교는 compare() 가 한다."""
+    started = time.monotonic()
+    manifest = check_files(source)
+    dump, snapshot = (decrypt((source / name).read_bytes()) for name in (DB_FILE, KEY_FILE))
+    volumes = subprocess.run(["docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=crypto-lab-restore"],
+                             capture_output=True, text=True, check=True).stdout.split()
+    if volumes:
+        raise RuntimeError("복원 환경이 이미 있습니다. 먼저 restore-down 을 실행하세요")
+
+    lab.compose("up", "-d", "--no-build", "--wait", "openbao", "postgres", project=RESTORE, capture=True)
+    lab.compose("up", "-d", "--no-deps", "door", project=RESTORE, capture=True)
+    restore_keys(snapshot)
+    env = lab.read_env(lab.PG_ENV)
+    lab.create_db_accounts(RESTORE)
+    compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
+                  "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
+    # DB 자체의 권한은 덤프에 없으므로 다시 적용한다. 승인 전에는 앱이 읽기만 할 수 있게 한다
+    lab.psql((lab.PG_SQL / "app-role.sql").read_text(encoding="utf-8")
+             + "\nALTER ROLE lab_app SET default_transaction_read_only = on;", RESTORE)
+    lab.compose("up", "-d", "--no-build", "--no-deps", "app-a", project=RESTORE, capture=True)
+    lab.wait_app("복원한 앱", RESTORE_APP)
+    return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1)}
+
+
+def restore_keys(snapshot: bytes) -> None:
+    """빈 OpenBao 를 임시로 초기화한 뒤 스냅샷으로 통째로 바꾼다. 그다음에는 원래 unseal 키로만 열린다."""
+    lab.wait_for("복원용 OpenBao 응답", lambda: lab.http("GET", f"{RESTORE_BAO}/v1/sys/init")[0] == 200, interval=0.5)
+    status, temp = lab.http("PUT", f"{RESTORE_BAO}/v1/sys/init", {"secret_shares": 1, "secret_threshold": 1})
+    if status != 200:
+        raise RuntimeError(f"복원용 OpenBao 초기화 실패: HTTP {status}")
+    lab.http("PUT", f"{RESTORE_BAO}/v1/sys/unseal", {"key": temp["keys_base64"][0]})
+    lab.wait_for("복원용 OpenBao 준비", lambda: lab.http("GET", f"{RESTORE_BAO}/v1/sys/health")[0] == 200, interval=0.5)
+    bao_bytes("POST", f"{RESTORE_BAO}/v1/sys/storage/raft/snapshot-force", temp["root_token"], snapshot)
+    lab.compose("restart", "openbao", project=RESTORE, capture=True)
+    lab.unseal(RESTORE_BAO)
+
+
+def read_all(base: str, rows: list[list[str]]) -> dict[str, tuple]:
+    """모든 문서를 그 회사 사용자로 읽는다. {record_id: (상태, 사유 코드, 원문)}. 결과는 메모리에서만 비교한다."""
+    reader = {tenant: actor for actor, tenant in reversed(lab.USERS.items())}
+
+    def read(row: list[str]) -> tuple[str, tuple]:
+        status, body = lab.read_record(reader[row[1]], row[0], base=base)
+        return row[0], (status, body.get("reason_code"), body.get("value"))
+
+    with ThreadPoolExecutor(8) as pool:
+        return dict(pool.map(read, rows))
+
+
+def compare(manifest: dict) -> dict:
+    """복원한 환경을 백업 목록, 원본, 고정 문서와 비교한다."""
+    keks = kek_versions(RESTORE_BAO)
+    rows = [r.split("|") for r in lab.psql("SELECT record_id, tenant_id FROM record;").splitlines()]
+    original, restored = read_all(lab.APP_A, rows), read_all(RESTORE_APP, rows)
+    seeds = json.loads((lab.RESULTS / "seed-manifest.json").read_text(encoding="utf-8"))
+    return {
+        "tables_match_manifest": db_state(RESTORE) == manifest["tables"],
+        "missing_kek": [k for k, v in manifest["needed_kek_versions"].items() if keks.get(k, 0) < v],
+        "documents": len(rows),
+        "documents_differ": sum(original[k] != restored[k] for k in original),
+        "readable": sum(v[0] == 200 for v in restored.values()),
+        "unreadable_in_both": sum(original[k][0] != 200 and restored[k][0] != 200 for k in original),
+        "fixed_documents": len(seeds),
+        "fixed_documents_correct": sum(restored.get(s["record_id"]) == (200, None, lab.seed_value(s["tenant_id"], s["seed_index"]))
+                                       for s in seeds),
+    }
+
+
+def passed(r: dict) -> bool:
+    return (r["tables_match_manifest"] and not r["missing_kek"] and r["documents_differ"] == 0
+            and r["fixed_documents_correct"] == r["fixed_documents"])
+
+
+def restore_down() -> None:
+    lab.compose("down", "-v", "--remove-orphans", project=RESTORE, capture=True)
+
+
+def main(step: str, source: str | None) -> None:
+    if step == "backup":
+        path = backup()
+        size = sum(f.stat().st_size for f in path.iterdir())
+        lab.log(f"백업 완료: {path} ({size / 1024:.0f} KB)")
+    elif step == "restore-down":
+        restore_down()
+        lab.log("복원 환경 삭제. 원본과 백업 파일은 그대로")
+    else:
+        found = sorted(p for p in BACKUPS.glob("*") if (p / "manifest.json").exists() and not p.name.endswith(".partial"))
+        path = BACKUPS / source if source else (found[-1] if found else None)
+        if path is None or not (path / "manifest.json").exists():
+            raise SystemExit("[lab] 백업을 찾을 수 없습니다")
+        lab.log(f"복원 시작: {path.name}")
+        done = restore(path)
+        result = compare(done["manifest"])
+        lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (읽기만 가능)")
+        for k, v in result.items():
+            lab.log(f"  {k}: {v}")
+        lab.log("원본과 일치. 확인이 끝나면 restore-down" if passed(result) else "원본과 다름. 서비스에 쓰지 마세요")

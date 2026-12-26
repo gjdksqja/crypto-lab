@@ -6,6 +6,8 @@
     python scripts/lab.py unseal       # OpenBao 컨테이너 재시작 후 unseal
     python scripts/lab.py grant --actor alice --tenant tenant-b --doc D7 --by manager --reason "문의 확인" --hours 1
     python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
+    python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
+    python scripts/lab.py restore [--from <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -52,6 +54,7 @@ USERS = {  # actor_id -> tenant_id (가상 사용자)
 
 INIT_FILE = SECRETS / "openbao-init.json"
 ADMIN_FILE = SECRETS / "kms-admin-token.json"
+BACKUP_FILE = SECRETS / "backup-token.json"  # 스냅샷만 받을 수 있는 토큰
 APP_ENV = SECRETS / "app.env"
 PG_ENV = SECRETS / "postgres.env"      # DB 관리자 계정: 테이블 관리, 시험, 백업
 APP_DB_ENV = SECRETS / "app-db.env"    # 앱 전용 DB 계정: 서버만 사용
@@ -90,17 +93,19 @@ def http(method: str, url: str, body: dict | None = None, token: str | None = No
         return 0, {}
 
 
-def compose(*args: str, check: bool = True, capture: bool = False, stdin: str | None = None):
-    cmd = ["docker", "compose", *args]
+def compose(*args: str, check: bool = True, capture: bool = False, stdin: str | None = None,
+            project: tuple[str, ...] = ()):
+    """project: 원본이 아닌 Compose 프로젝트를 가리킬 때 쓰는 옵션 (backup.RESTORE)."""
+    cmd = ["docker", "compose", *project, *args]
     return subprocess.run(cmd, cwd=ROOT, check=check, text=True, input=stdin,
                           capture_output=capture, encoding="utf-8")
 
 
-def psql(sql: str) -> str:
+def psql(sql: str, project: tuple[str, ...] = ()) -> str:
     """postgres 컨테이너 안에서 SQL 실행 (tuples-only, unaligned)."""
     env = read_env(PG_ENV)
     out = compose("exec", "-T", "postgres", "psql", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
-                  "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-F", "|", stdin=sql, capture=True)
+                  "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-F", "|", stdin=sql, capture=True, project=project)
     return out.stdout.strip()
 
 
@@ -125,6 +130,10 @@ def root_token() -> str:
 
 def admin_token() -> str:
     return json.loads(ADMIN_FILE.read_text(encoding="utf-8"))["token"]
+
+
+def backup_token() -> str:
+    return json.loads(BACKUP_FILE.read_text(encoding="utf-8"))["token"]
 
 
 def app_token() -> str:
@@ -180,14 +189,14 @@ def up() -> None:
     log("openbao, postgres 실행 중")
 
 
-def seal_status() -> dict:
-    _, body = http("GET", f"{BAO_ADDR}/v1/sys/seal-status")
+def seal_status(addr: str = BAO_ADDR) -> dict:
+    _, body = http("GET", f"{addr}/v1/sys/seal-status")
     return body
 
 
-def unseal() -> None:
-    wait_for("OpenBao 응답", lambda: http("GET", f"{BAO_ADDR}/v1/sys/seal-status")[0] == 200)
-    st = seal_status()
+def unseal(addr: str = BAO_ADDR) -> None:
+    wait_for("OpenBao 응답", lambda: http("GET", f"{addr}/v1/sys/seal-status")[0] == 200, interval=0.5)
+    st = seal_status(addr)
     if not st.get("initialized"):
         raise SystemExit("[lab] OpenBao가 초기화되지 않았습니다. 먼저 init 을 실행하세요.")
     if not st.get("sealed"):
@@ -195,12 +204,12 @@ def unseal() -> None:
         return
     keys = json.loads(INIT_FILE.read_text(encoding="utf-8"))["keys_base64"]
     for k in keys:
-        status, body = http("PUT", f"{BAO_ADDR}/v1/sys/unseal", {"key": k})
+        status, body = http("PUT", f"{addr}/v1/sys/unseal", {"key": k})
         if status != 200:
             raise SystemExit(f"[lab] unseal 실패: HTTP {status}")
         if not body.get("sealed"):
             break
-    wait_for("active 상태", lambda: http("GET", f"{BAO_ADDR}/v1/sys/health")[0] == 200, timeout=60)
+    wait_for("active 상태", lambda: http("GET", f"{addr}/v1/sys/health")[0] == 200, timeout=60, interval=0.5)
     log("unsealed (active)")
 
 
@@ -233,7 +242,7 @@ def setup_kms() -> None:
         log("transit 이미 활성화")
 
     # 2) 정책 등록
-    for name in ("app-crypto", "kms-admin"):
+    for name in ("app-crypto", "kms-admin", "backup"):
         policy = (POLICIES / f"{name}.hcl").read_text(encoding="utf-8")
         status, _ = http("PUT", f"{BAO_ADDR}/v1/sys/policies/acl/{name}", {"policy": policy}, token=root)
         log(f"정책 {name}: HTTP {status}")
@@ -252,6 +261,15 @@ def setup_kms() -> None:
         log(f"관리자 토큰 발급: HTTP {status}")
     else:
         log("관리자 토큰 유효")
+
+    if not (BACKUP_FILE.exists() and token_ok(backup_token())):
+        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
+                            {"policies": ["backup"], "no_default_policy": True, "ttl": "720h", "no_parent": True,
+                             "display_name": "backup", "meta": {"purpose": "crypto-lab snapshot only"}},
+                            token=root)
+        write_secret(BACKUP_FILE, json.dumps({"token": body["auth"]["client_token"],
+                                              "accessor": body["auth"]["accessor"]}, indent=2))
+        log(f"백업 토큰 발급: HTTP {status}")
 
     if not (APP_ENV.exists() and token_ok(app_token())):
         status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
@@ -276,8 +294,8 @@ def setup_kms() -> None:
         log(f"KEK {kek} 생성: HTTP {status}")
 
 
-def migrate() -> None:
-    """관리자 계정으로 테이블과 앱 계정 권한을 맞춘다. 앱은 이 작업을 할 권한이 없다."""
+def create_db_accounts(project: tuple[str, ...] = ()) -> None:
+    """앱과 재암호화 작업의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
     for env_file in (APP_DB_ENV, REENC_DB_ENV):
         account = read_env(env_file)
         role = account["LAB_DB_USER"]
@@ -287,7 +305,12 @@ def migrate() -> None:
             f"SELECT 'CREATE ROLE {role}' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') \\gexec",
             f"ALTER ROLE {role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
             f"PASSWORD '{account['LAB_DB_PASSWORD']}';",
-        ]))
+        ]), project)
+
+
+def migrate() -> None:
+    """관리자 계정으로 테이블과 앱 계정 권한을 맞춘다. 앱은 이 작업을 할 권한이 없다."""
+    create_db_accounts()
     sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
     log("테이블과 DB 계정(lab_app, lab_reencrypt) 권한 적용")
@@ -374,8 +397,8 @@ def revoke_access(grant_id: str) -> bool:
                 "AND revoked_at IS NULL RETURNING grant_id;") != ""
 
 
-def kek_version(tenant: str) -> int:
-    status, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{TENANTS[tenant]}", token=admin_token())
+def kek_version(tenant: str, addr: str = BAO_ADDR) -> int:
+    status, body = http("GET", f"{addr}/v1/transit/keys/{TENANTS[tenant]}", token=admin_token())
     if status != 200:
         raise RuntimeError(f"KEK 조회 실패: HTTP {status}")
     return body["data"]["latest_version"]
@@ -529,9 +552,16 @@ def main() -> None:
         k.add_argument("--tenant", required=True, choices=TENANTS)
         if name == "reencrypt":
             k.add_argument("--limit", type=int, help="이만큼만 처리하고 멈춤")
+    sub.add_parser("backup", help="키와 DB 를 한 세트로 백업")
+    rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
+    rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
+    sub.add_parser("restore-down", help="복원 환경 삭제 (원본은 그대로)")
     args = parser.parse_args()
     os.chdir(ROOT)
-    if args.step == "grants":
+    if args.step in ("backup", "restore", "restore-down"):
+        import backup
+        backup.main(args.step, getattr(args, "source", None))
+    elif args.step == "grants":
         list_grants()
     elif args.step == "grant":
         try:

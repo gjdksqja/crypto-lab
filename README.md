@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차 `구현` / 시험 `실험 통과`(9회 실행 중 8회 전체 통과, 1회 실패 원인 미확정 → [TESTS.md](TESTS.md))
+상태: 1회차, 2회차 완료. 3회차는 B01(짝이 맞는 백업의 복원)까지 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -26,13 +26,16 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 ```text
 C:\dev\crypto-lab
 ├─ compose.yaml                     # 컨테이너 4개 정의 (openbao, postgres, app-a, app-b)
+├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener)
 │  └─ policies/
 │     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt 만
-│     └─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
+│     ├─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
+│     └─ backup.hcl                 # 백업 정책: 스냅샷만
 ├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
+├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교 (lab.py backup / restore 로 실행)
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
 │  └─ src/main/java/lab/crypto/
@@ -56,7 +59,8 @@ C:\dev\crypto-lab
 ├─ results/session1/                # 비민감 증거 (최신 + runs/<실행시각>/)
 └─ reference/                       # 기준 문서 원본 (수정하지 않음)
 
-C:\dev\crypto-lab-secrets            # ⚠ 저장소 밖: unseal 키, root/관리자/앱 토큰, API 키, DB 비밀번호
+C:\dev\crypto-lab-secrets            # ⚠ 저장소 밖: unseal 키, root/관리자/앱/백업 토큰, API 키, DB 비밀번호, 백업을 푸는 개인키
+C:\dev\crypto-lab-backups            # 저장소 밖: 암호화한 백업. 비밀 폴더가 없으면 풀 수 없다
 ```
 
 ★ = 보안 핵심 모듈 (검토 우선순위가 높음)
@@ -106,7 +110,23 @@ python scripts/lab.py status
 docker compose down
 ```
 
+> **주의:** `openbao-init.json`(unseal 키)이나 `backup-private.pem`을 지우면 **기존 백업도 모두 풀 수 없다.** 백업을 남기려면 초기화 전에 비밀 폴더를 따로 복사해 둔다.
+
 **완전 초기화** (OpenBao 키, DB 데이터 모두 삭제, 되돌릴 수 없음): `docker compose down -v` 후 `C:\dev\crypto-lab-secrets\`의 `openbao-init.json`, `kms-admin-token.json`, `app.env`, `api-keys.json`을 지우고 `python scripts/lab.py all`.
+
+## 백업과 복원
+
+```powershell
+python scripts/lab.py backup
+```
+```powershell
+python scripts/lab.py restore
+```
+```powershell
+python scripts/lab.py restore-down
+```
+
+`restore`는 원본을 켜 둔 채 별도 환경(앱 `127.0.0.1:8181`, 읽기만 가능)에 복원하고 원본과 비교한 결과를 보여 준다. 원본을 덮어쓰지 않는다. `restore-down`은 그 복원 환경만 지운다. 설계는 DESIGN.md 15절.
 
 ## 감사 로그 보기
 
@@ -116,10 +136,10 @@ docker compose logs app-a --no-log-prefix | Select-String '"action"'
 
 ## 주의
 
-- 키 교체: `keys`, `rotate-kek`, `rewrap`, `switch-dek`, `reencrypt` (각각 `--tenant`). 순서는 DESIGN.md 13절. 백업이 생기기 전에는 `tenant-c`에서만 실행한다.
+- 키 교체: `keys`, `rotate-kek`, `rewrap`, `switch-dek`, `reencrypt` (각각 `--tenant`). 순서는 DESIGN.md 13절. 시험은 `tenant-c`에서 한다. 다른 회사는 먼저 `backup`을 받고, 교체한 뒤에 한 번 더 받는다.
 - DB에 직접 접속: `docker compose exec postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'`
 - 회사 긴급 차단: `python scripts/lab.py block --tenant tenant-b --reason "..."`, 해제는 `unblock --tenant tenant-b`.
 - 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
-- 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`(3회차에 생성)에 둔다. 둘 다 저장소와 OneDrive 밖이다. 비밀 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
+- 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`에 둔다. 둘 다 저장소와 OneDrive 밖이다. 두 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
 - 백신이 HTTPS를 검사하는 PC에서는 앱 빌드가 `PKIX path building failed`로 실패할 수 있다. 그 백신의 루트 인증서(공개 부분)를 `C:\dev\crypto-lab-secrets\build-extra-ca.pem`에 두면 빌드 단계에서만 쓴다. 필요 없으면 빈 파일로 둔다.
 - root 토큰은 초기 설정에만 쓰고 앱에는 주지 않는다. 앱은 `app-crypto` 정책 토큰만 쓴다.

@@ -1,0 +1,25 @@
+{
+  "scenario_id": "B01-token",
+  "title": "백업 토큰은 스냅샷만 받을 수 있고, 다른 토큰은 스냅샷을 받을 수 없다",
+  "started_at": "2026-12-26T12:33:19.279646+00:00",
+  "steps": [
+    {
+      "step": "토큰별 스냅샷",
+      "status": {
+        "backup": 200,
+        "app": 403,
+        "kms-admin": 403
+      }
+    },
+    {
+      "step": "백업 토큰으로 다른 작업",
+      "status": {
+        "transit/keys/tenant-a-kek": 403,
+        "transit/decrypt/tenant-a-kek": 403,
+        "transit/datakey/plaintext/tenant-a-kek": 403,
+        "sys/storage/raft/snapshot-force": 403
+      }
+    }
+  ],
+  "finished_at": "2026-12-26T12:33:19.322060+00:00"
+}

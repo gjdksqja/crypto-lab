@@ -1,0 +1,66 @@
+{
+  "scenario_id": "B01",
+  "title": "짝이 맞는 키와 DB 백업을 빈 환경에 복원",
+  "started_at": "2026-12-26T12:33:22.486301+00:00",
+  "steps": [
+    {
+      "step": "복원",
+      "seconds": 23.6,
+      "versions": {
+        "openbao": "2.7.3",
+        "postgres": "17.12"
+      },
+      "needed_kek_versions": {
+        "tenant-a-kek": 1,
+        "tenant-b-kek": 1,
+        "tenant-c-kek": 4
+      }
+    },
+    {
+      "step": "원본, 고정 문서와 비교",
+      "tables_match_manifest": true,
+      "missing_kek": [],
+      "documents": 3339,
+      "documents_differ": 0,
+      "readable": 3234,
+      "unreadable_in_both": 105,
+      "fixed_documents": 200,
+      "fixed_documents_correct": 200
+    },
+    {
+      "step": "복원 환경에서 원본으로 접속",
+      "connected": {
+        "postgres -> 172.19.0.2:8200": false,
+        "postgres -> 172.20.0.2:5432": false,
+        "postgres -> host.docker.internal:8200": false,
+        "postgres -> host.docker.internal:8081": false,
+        "openbao -> 172.19.0.2:8200": false,
+        "openbao -> 172.20.0.2:5432": false,
+        "openbao -> host.docker.internal:8200": false,
+        "openbao -> host.docker.internal:8081": false,
+        "app-a -> 172.19.0.2:8200": false,
+        "app-a -> 172.20.0.2:5432": false,
+        "app-a -> host.docker.internal:8200": false,
+        "app-a -> host.docker.internal:8081": false
+      }
+    },
+    {
+      "step": "복원 환경 안에서 접속 (대조)",
+      "connected": {
+        "app -> 복원한 OpenBao": true,
+        "app -> 복원한 DB": true
+      }
+    },
+    {
+      "step": "승인 전 저장 시도",
+      "status": 500,
+      "restored_db_unchanged": true,
+      "app_can_modify_ciphertext": "f"
+    },
+    {
+      "step": "원본",
+      "unchanged": true
+    }
+  ],
+  "finished_at": "2026-12-26T12:34:21.368816+00:00"
+}

@@ -28,9 +28,9 @@ def networks(container: str) -> dict[str, dict]:
     return inspect(container)["NetworkSettings"]["Networks"]
 
 
-def can_connect(source: str, host: str, port: int) -> bool:
+def can_connect(source: str, host: str, port: int, bash: bool | None = None) -> bool:
     """source 컨테이너 안에서 TCP 접속을 시도한다. 앱 이미지에는 nc 가 없어 bash 를 쓴다."""
-    if source in (A, B):
+    if source in (A, B) if bash is None else bash:
         return run("exec", source, "timeout", "2", "bash", "-c", f"</dev/tcp/{host}/{port}").returncode == 0
     return run("exec", source, "nc", "-z", "-w", "2", host, str(port)).returncode == 0
 

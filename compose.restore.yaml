@@ -1,0 +1,25 @@
+# 복원 환경에서만 덧붙이는 설정: docker compose -p crypto-lab-restore -f compose.yaml -f compose.restore.yaml ...
+# 복원한 앱, OpenBao, DB 는 밖으로 나가는 길이 없다. 실수로 원본 OpenBao 나 DB 를 쓰면 복원이 성공한 것처럼 보이기 때문이다.
+services:
+  openbao:
+    ports: !reset []
+  app-a:
+    ports: !reset []
+    environment:
+      LAB_INSTANCE_ID: restore-app-a
+
+  # PC 에서 복원 환경으로 들어가는 문. 받은 연결을 정해진 두 곳으로 전달만 한다
+  door:
+    image: openbao/openbao:2.7.3
+    entrypoint: ["sh", "-c", "nc -lk -p 8200 -e nc openbao 8200 & exec nc -lk -p 8080 -e nc app-a 8080"]
+    networks: [door-net, kms-net]
+    mem_limit: 128m
+    memswap_limit: 128m
+    ports:
+      - "127.0.0.1:8300:8200"
+      - "127.0.0.1:8181:8080"
+
+networks:
+  kms-net:
+    internal: true
+  door-net:

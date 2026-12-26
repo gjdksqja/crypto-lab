@@ -1,0 +1,20 @@
+{
+  "scenario_id": "B01-files",
+  "title": "백업 파일은 읽을 수 없고, 바뀌면 복원 전에 거부한다",
+  "started_at": "2026-12-26T12:33:21.491697+00:00",
+  "steps": [
+    {
+      "step": "암호화한 파일에서 찾은 문자열",
+      "found": [],
+      "dump_header_after_decrypt": "PGDMP"
+    },
+    {
+      "step": "1바이트 변조",
+      "result": {
+        "db.dump.cms": "거부 (해시), 거부 (복호화)",
+        "openbao.snap.cms": "거부 (해시), 거부 (복호화)"
+      }
+    }
+  ],
+  "finished_at": "2026-12-26T12:33:22.484721+00:00"
+}

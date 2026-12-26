@@ -231,12 +231,22 @@ Content-Type: application/json
 | 파일 | 내용 | 누가 쓰나 |
 |---|---|---|
 | `postgres.env` | DB 관리자 계정 `lab` | compose (postgres), `lab.py`, 테스트 |
+| `backup-token.json` | OpenBao 스냅샷만 받을 수 있는 토큰 | scripts/backup.py |
+| `backup-public.pem`, `backup-private.pem` | 백업 파일을 잠그는 공개키(비밀 아님)와 푸는 개인키 | scripts/backup.py |
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
 | `reencrypt-db.env` | 재암호화 전용 DB 계정 `lab_reencrypt` | compose (reencrypt) |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |
 | `api-keys.json` | 가상 사용자 API 키 원문 | `lab.py`, 테스트 |
+
+### 백업 폴더 (`C:\dev\crypto-lab-backups\<시각>\`)
+
+| 파일 | 형식 |
+|---|---|
+| `db.dump.cms` | `pg_dump -Fc` 결과를 CMS(AES-256-GCM, RSA-3072 공개키)로 암호화 |
+| `openbao.snap.cms` | OpenBao Raft 스냅샷을 같은 방식으로 암호화 |
+| `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 회사별 필요한 KEK 버전, 파일 SHA-256 |
 
 ## 8. 증거 파일 (`results/session1/`)
 

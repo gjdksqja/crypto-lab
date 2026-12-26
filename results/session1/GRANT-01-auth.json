@@ -1,7 +1,7 @@
 {
   "scenario_id": "GRANT-01-auth",
   "title": "새 경로와 등록하지 않은 경로도 인증 필요",
-  "started_at": "2026-12-26T12:17:11.530075+00:00",
+  "started_at": "2026-12-26T12:34:27.290514+00:00",
   "steps": [
     {
       "step": "API 키 없이 GET",
@@ -16,5 +16,5 @@
       "reason_code": "UNAUTHENTICATED"
     }
   ],
-  "finished_at": "2026-12-26T12:17:11.546300+00:00"
+  "finished_at": "2026-12-26T12:34:27.306743+00:00"
 }
