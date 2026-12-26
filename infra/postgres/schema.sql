@@ -55,3 +55,26 @@ ALTER TABLE record ADD COLUMN IF NOT EXISTS doc_no TEXT;
 UPDATE record SET doc_no = 'R-' || record_id WHERE doc_no IS NULL;
 ALTER TABLE record ALTER COLUMN doc_no SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS record_doc_no_per_tenant ON record (tenant_id, doc_no);
+
+-- 예외 허가: 다른 회사 자료를 특별한 경우에만 읽게 한다 (DESIGN.md 9.2절)
+-- 같은 그룹사라는 이유로 자동 허가하지 않는다. 앱 계정은 조회만 할 수 있다.
+CREATE TABLE IF NOT EXISTS access_grant (
+    grant_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_id          TEXT NOT NULL REFERENCES app_user (actor_id),    -- 누가
+    target_tenant_id  TEXT NOT NULL REFERENCES tenant (tenant_id),     -- 어느 회사를
+    action            TEXT NOT NULL CHECK (action = 'READ'),
+    resource_type     TEXT NOT NULL,                                   -- 업무 자료 종류 (record.field_name)
+    scope             TEXT NOT NULL CHECK (scope IN ('ONE', 'ALL')),
+    doc_no            TEXT,
+    reason            TEXT NOT NULL CHECK (btrim(reason) <> ''),
+    granted_by        TEXT NOT NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at        TIMESTAMPTZ NOT NULL,
+    revoked_at        TIMESTAMPTZ,
+    CONSTRAINT grant_scope_doc CHECK ((scope = 'ONE') = (doc_no IS NOT NULL)),
+    CONSTRAINT grant_not_self CHECK (granted_by <> actor_id),
+    CONSTRAINT grant_period CHECK (expires_at > created_at AND expires_at <= created_at
+        + CASE scope WHEN 'ALL' THEN interval '24 hours' ELSE interval '30 days' END)
+);
+
+CREATE INDEX IF NOT EXISTS access_grant_lookup ON access_grant (actor_id, target_tenant_id);

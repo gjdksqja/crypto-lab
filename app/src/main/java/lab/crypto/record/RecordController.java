@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  *                                  (doc_no 는 선택. 같은 회사에 이미 있으면 409)
  * GET  /api/records/{record_id}    → 200 (같은 회사만, 다른 회사면 403)
  * GET  /api/records/by-doc-no/{doc_no} → 200 (내 회사에서만 찾음, 없으면 404)
+ * GET  /api/tenants/{tenant_id}/records/by-doc-no/{doc_no} → 200 (다른 회사는 유효한 예외 허가가 있을 때만, 없으면 403)
  * </pre>
  */
 @RestController
@@ -64,5 +65,11 @@ public class RecordController {
     @GetMapping("/records/by-doc-no/{docNo}")
     public ReadRecord readByDocNo(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable String docNo) {
         return records.readByDocNo(actor, docNo);
+    }
+
+    @GetMapping("/tenants/{tenantId}/records/by-doc-no/{docNo}")
+    public ReadRecord readFromTenant(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor,
+            @PathVariable String tenantId, @PathVariable String docNo) {
+        return records.readFromTenant(actor, tenantId, docNo);
     }
 }

@@ -1,0 +1,102 @@
+{
+  "scenario_id": "GRANT-01",
+  "title": "예외 허가가 있을 때만 다른 회사 자료 조회",
+  "started_at": "2026-12-26T10:03:30.819006+00:00",
+  "steps": [
+    {
+      "step": "허가 없음",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gone-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "ONE 허가",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gone-20261226T100329Z",
+      "status": 200,
+      "reason_code": null,
+      "audit_kms_ops": null
+    },
+    {
+      "step": "ONE 허가 감사 기록",
+      "grant_id": "dfb88d44-e903-4709-83b2-61de7cdb6cdc",
+      "events": 1,
+      "tenant_id": "tenant-a",
+      "target_tenant_id": "tenant-b",
+      "result": "ALLOW"
+    },
+    {
+      "step": "같은 허가로 다른 문서",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gtwo-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "없는 문서 번호",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "none-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "허가받지 않은 동료",
+      "actor": "amy",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gone-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "허가가 있어도 record_id 경로",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT"
+    },
+    {
+      "step": "회수 직후",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gone-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "만료된 허가",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gone-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    },
+    {
+      "step": "ALL 허가, contact",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gtwo-20261226T100329Z",
+      "status": 200,
+      "reason_code": null,
+      "audit_kms_ops": null
+    },
+    {
+      "step": "ALL 허가, 다른 종류 memo",
+      "actor": "alice",
+      "target_tenant": "tenant-b",
+      "doc_no": "Gmemo-20261226T100329Z",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT",
+      "audit_kms_ops": []
+    }
+  ],
+  "finished_at": "2026-12-26T10:03:33.928405+00:00"
+}

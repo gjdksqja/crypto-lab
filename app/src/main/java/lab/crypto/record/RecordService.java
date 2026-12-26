@@ -2,6 +2,7 @@ package lab.crypto.record;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -35,6 +36,7 @@ public class RecordService {
     public static final int FMT_VER = 1;
     static final String TABLE = "record";
     private static final Pattern FIELD_NAME = Pattern.compile("^[a-z][a-z0-9_]{0,31}$");
+    private static final Pattern TENANT_ID = Pattern.compile("^[a-z0-9][a-z0-9-]{0,63}$");
     private static final Pattern DOC_NO = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$");
 
     private final JdbcClient jdbc;
@@ -139,6 +141,62 @@ public class RecordService {
         } finally {
             ev.emit();
         }
+    }
+
+    /**
+     * 대상 회사를 적어 조회한다. 다른 회사면 유효한 예외 허가(access_grant)가 있어야 한다.
+     *
+     * <p>허가가 없든 문서가 없든 같은 403 이라 문서가 있는지 드러나지 않는다.
+     * 허가는 캐시하지 않으므로 회수하면 다음 요청부터 막힌다. 만료는 DB 시각으로 판단한다.
+     */
+    public ReadRecord readFromTenant(Actor actor, String targetTenantId, String docNo) {
+        if (targetTenantId.equals(actor.tenantId())) {
+            return readByDocNo(actor, docNo);
+        }
+        AuditEvent ev = audit.begin("record.read", actor);
+        try {
+            if (!TENANT_ID.matcher(targetTenantId).matches() || !DOC_NO.matcher(docNo).matches()) {
+                throw LabException.badRequest();
+            }
+            ev.targetTenant(targetTenantId).docNo(docNo);
+            UUID grantId = findGrant(actor, targetTenantId, docNo).orElseThrow(LabException::forbiddenTenant);
+            ev.grant(grantId);
+            RecordRow r = jdbc.sql("""
+                    SELECT record_id, tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct
+                    FROM record WHERE tenant_id = :t AND doc_no = :no
+                    """)
+                    .param("t", targetTenantId)
+                    .param("no", docNo)
+                    .query(RecordRow.class)
+                    .optional()
+                    .orElseThrow(LabException::forbiddenTenant);
+            ev.target(r.recordId());
+            return decrypt(r, ev);
+        } catch (LabException e) {
+            ev.fail(e);
+            throw e;
+        } finally {
+            ev.emit();
+        }
+    }
+
+    /** 이 문서를 읽을 수 있는 유효한 허가. 문서가 없으면 허가도 없는 것으로 본다. */
+    private Optional<UUID> findGrant(Actor actor, String targetTenantId, String docNo) {
+        return jdbc.sql("""
+                SELECT g.grant_id
+                FROM access_grant g
+                JOIN record r ON r.tenant_id = g.target_tenant_id AND r.field_name = g.resource_type
+                WHERE g.actor_id = :a AND g.target_tenant_id = :t AND r.doc_no = :no AND g.action = 'READ'
+                  AND (g.scope = 'ALL' OR (g.scope = 'ONE' AND g.doc_no = r.doc_no))
+                  AND g.revoked_at IS NULL AND g.expires_at > now()
+                ORDER BY g.scope DESC, g.expires_at DESC  -- 좁은 허가(ONE)를 먼저 쓴다
+                LIMIT 1
+                """)
+                .param("a", actor.actorId())
+                .param("t", targetTenantId)
+                .param("no", docNo)
+                .query(UUID.class)
+                .optional();
     }
 
     /** 내부 식별자로 조회한다. 다른 회사 레코드면 403 으로 거부하고 감사에 남긴다. */

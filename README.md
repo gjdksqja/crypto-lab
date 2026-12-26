@@ -112,6 +112,7 @@ docker compose logs app-a --no-log-prefix | Select-String '"action"'
 
 ## 주의
 
+- 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
 - 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`(3회차에 생성)에 둔다. 둘 다 저장소와 OneDrive 밖이다. 비밀 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
 - 백신이 HTTPS를 검사하는 PC에서는 앱 빌드가 `PKIX path building failed`로 실패할 수 있다. 그 백신의 루트 인증서(공개 부분)를 `C:\dev\crypto-lab-secrets\build-extra-ca.pem`에 두면 빌드 단계에서만 쓴다. 필요 없으면 빈 파일로 둔다.
 - root 토큰은 초기 설정에만 쓰고 앱에는 주지 않는다. 앱은 `app-crypto` 정책 토큰만 쓴다.

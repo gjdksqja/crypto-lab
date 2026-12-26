@@ -1,7 +1,7 @@
 {
   "scenario_id": "T1-05",
   "title": "OpenBao 권한 경계: 앱 토큰 vs 관리자 토큰",
-  "started_at": "2026-12-26T09:56:51.752813+00:00",
+  "started_at": "2026-12-26T10:03:45.478359+00:00",
   "steps": [
     {
       "step": "POST /v1/transit/datakey/plaintext/tenant-a-kek",
@@ -92,5 +92,5 @@
       "latest_version": 1
     }
   ],
-  "finished_at": "2026-12-26T09:56:51.869585+00:00"
+  "finished_at": "2026-12-26T10:03:45.568023+00:00"
 }

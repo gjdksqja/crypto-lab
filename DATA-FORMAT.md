@@ -104,6 +104,10 @@
 
 현재 건수(2026-12-06 시험 후): record 261, dek 2(회사당 1), app_user 4
 
+### `access_grant` — 다른 회사 자료를 읽을 수 있는 예외 허가
+
+칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 앱 계정은 조회만 할 수 있다.
+
 ---
 
 ## 4. 바이트 수준 형식
@@ -180,7 +184,7 @@ Content-Type: application/json
 |---|---|---|
 | 400 | BAD_REQUEST | 입력 형식 오류, 잘못된 UUID |
 | 401 | UNAUTHENTICATED | API 키 없음/불일치 |
-| 403 | FORBIDDEN_TENANT | 다른 회사 레코드 |
+| 403 | FORBIDDEN_TENANT | 다른 회사 레코드, 유효한 예외 허가 없음 (문서가 없는 경우도 같은 응답) |
 | 404 | RECORD_NOT_FOUND | 없는 record_id, 내 회사에 없는 doc_no (※ record_id 조회는 다른 회사 레코드에 403을 주므로 존재 여부가 드러남 — 남은 문제) |
 | 409 | DOC_NO_CONFLICT | 같은 회사에 같은 doc_no가 이미 있음 |
 | 409 | DEK_EXHAUSTED | DEK 암호화 상한 도달 |
@@ -208,6 +212,7 @@ Content-Type: application/json
 |---|---|
 | action | `record.create`, `record.read`, `auth.api_key` |
 | result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
+| target_tenant_id, grant_id | 다른 회사 자료를 요청한 경우의 대상 회사와 허용 근거. `tenant_id`는 요청한 사람의 회사 |
 | kms_ops | 이 요청에서 OpenBao를 호출한 기록. 다른 회사 접근 거부 시 `[]` (호출 안 함) |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 

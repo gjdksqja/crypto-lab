@@ -24,6 +24,10 @@ DENIED = {
     "사용자 추가": "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256) VALUES ('x', 'tenant-a', 'x')",
     "사용자 회사 변경": "UPDATE app_user SET tenant_id = tenant_id WHERE false",
     "회사 수정": "UPDATE tenant SET kek_name = kek_name WHERE false",
+    "예외 허가 추가": "INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, "
+                 "reason, granted_by, expires_at) VALUES ('alice', 'tenant-b', 'READ', 'contact', 'ONE', 'x', "
+                 "'x', 'x', now() + interval '1 hour')",
+    "예외 허가 연장": "UPDATE access_grant SET expires_at = expires_at WHERE false",
     "계정 생성": "CREATE ROLE made_by_app",
     "관리자로 전환": "SET ROLE lab",
     "서버 파일 읽기": "SELECT pg_read_file('PG_VERSION')",

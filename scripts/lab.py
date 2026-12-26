@@ -4,6 +4,8 @@
     python scripts/lab.py all          # 처음부터 끝까지: bootstrap → up → init → setup-kms → migrate → app → users → seed
     python scripts/lab.py status       # 컨테이너·OpenBao·키 버전 상태
     python scripts/lab.py unseal       # OpenBao 컨테이너 재시작 후 unseal
+    python scripts/lab.py grant --actor alice --tenant tenant-b --doc D7 --by manager --reason "문의 확인" --hours 1
+    python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
 원칙:
@@ -318,6 +320,43 @@ def read_doc(actor: str, doc_no: str) -> tuple[int, dict]:
     return http("GET", f"{APP_A}/api/records/by-doc-no/{doc_no}", headers={"Authorization": f"Bearer {key}"})
 
 
+def read_from_tenant(actor: str, tenant: str, doc_no: str) -> tuple[int, dict]:
+    key = api_keys()[actor]["api_key"]
+    return http("GET", f"{APP_A}/api/tenants/{tenant}/records/by-doc-no/{doc_no}",
+                headers={"Authorization": f"Bearer {key}"})
+
+
+def quote(value: str | None) -> str:
+    return "NULL" if value is None else "'" + value.replace("'", "''") + "'"
+
+
+def grant_access(actor: str, tenant: str, reason: str, granted_by: str, hours: float = 1,
+                 doc_no: str | None = None, resource_type: str = "contact", everything: bool = False) -> str:
+    """예외 허가 발급. 문서 번호가 없으면 everything=True 를 직접 줘야 한다 (빠뜨린 실수가 전체 허가가 되지 않게)."""
+    if USERS.get(actor) == tenant:
+        raise ValueError("자기 회사에는 예외 허가가 필요 없습니다")
+    if (doc_no is None) != everything:
+        raise ValueError("문서 번호(--doc)와 전체(--all) 중 하나만 지정하세요")
+    return psql(
+        "INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, "
+        "granted_by, expires_at) VALUES "
+        f"({quote(actor)}, {quote(tenant)}, 'READ', {quote(resource_type)}, '{'ALL' if everything else 'ONE'}', "
+        f"{quote(doc_no)}, {quote(reason)}, {quote(granted_by)}, now() + interval '{float(hours)} hours') "
+        "RETURNING grant_id;")
+
+
+def revoke_access(grant_id: str) -> bool:
+    return psql(f"UPDATE access_grant SET revoked_at = now() WHERE grant_id = {quote(grant_id)} "
+                "AND revoked_at IS NULL RETURNING grant_id;") != ""
+
+
+def list_grants() -> None:
+    print(psql("SELECT grant_id, actor_id, target_tenant_id, resource_type, scope, coalesce(doc_no, '-'), "
+               "CASE WHEN revoked_at IS NOT NULL THEN '회수됨' WHEN expires_at <= now() THEN '만료' ELSE '유효' END, "
+               "to_char(expires_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') "
+               "FROM access_grant ORDER BY created_at DESC LIMIT 20;") or "허가 없음")
+
+
 def seed(per_tenant: int = 100) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     writers = {"tenant-a": "alice", "tenant-b": "bob"}
@@ -369,10 +408,36 @@ STEPS = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="crypto-lab 운영 스크립트")
-    parser.add_argument("step", choices=STEPS.keys())
+    sub = parser.add_subparsers(dest="step", required=True)
+    for name in STEPS:
+        sub.add_parser(name)
+    sub.add_parser("grants", help="예외 허가 목록")
+    g = sub.add_parser("grant", help="예외 허가 발급")
+    g.add_argument("--actor", required=True)
+    g.add_argument("--tenant", required=True)
+    g.add_argument("--doc", help="문서 번호 하나")
+    g.add_argument("--all", action="store_true", help="그 종류 전체 (최대 24시간)")
+    g.add_argument("--type", default="contact", help="자료 종류")
+    g.add_argument("--by", required=True, help="허가한 사람")
+    g.add_argument("--reason", required=True)
+    g.add_argument("--hours", type=float, default=1)
+    r = sub.add_parser("revoke", help="예외 허가 회수")
+    r.add_argument("--id", required=True)
     args = parser.parse_args()
     os.chdir(ROOT)
-    STEPS[args.step]()
+    if args.step == "grants":
+        list_grants()
+    elif args.step == "grant":
+        try:
+            log(f"허가 발급: {grant_access(args.actor, args.tenant, args.reason, args.by, args.hours, args.doc, args.type, args.all)}")
+        except ValueError as e:
+            raise SystemExit(f"[lab] {e}")
+        except subprocess.CalledProcessError as e:
+            raise SystemExit(f"[lab] DB가 허가를 거부했습니다: {e.stderr.strip().splitlines()[0]}")
+    elif args.step == "revoke":
+        log("회수 완료" if revoke_access(args.id) else "회수할 허가가 없습니다 (없거나 이미 회수됨)")
+    else:
+        STEPS[args.step]()
 
 
 if __name__ == "__main__":

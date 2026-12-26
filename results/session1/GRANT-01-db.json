@@ -1,0 +1,28 @@
+{
+  "scenario_id": "GRANT-01-db",
+  "title": "잘못된 허가는 DB가 저장을 거부",
+  "started_at": "2026-12-26T10:03:33.949138+00:00",
+  "steps": [
+    {
+      "step": "ONE 인데 문서 번호 없음",
+      "rejected_by": "grant_scope_doc"
+    },
+    {
+      "step": "ALL 인데 문서 번호 있음",
+      "rejected_by": "grant_scope_doc"
+    },
+    {
+      "step": "ALL 24시간 초과",
+      "rejected_by": "grant_period"
+    },
+    {
+      "step": "스스로 허가",
+      "rejected_by": "grant_not_self"
+    },
+    {
+      "step": "만료 없음",
+      "rejected_by": "expires_at"
+    }
+  ],
+  "finished_at": "2026-12-26T10:03:34.636395+00:00"
+}

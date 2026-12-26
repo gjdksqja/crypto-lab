@@ -48,9 +48,10 @@ public class ApiKeyFilter extends OncePerRequestFilter {
         this.audit = audit;
     }
 
+    /** 인증 없이 열어 둘 주소만 적는다. 새 API 를 추가하고 등록을 잊어도 인증이 필요한 상태로 남는다. */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith("/api/records");
+        return request.getRequestURI().equals("/api/health");
     }
 
     @Override

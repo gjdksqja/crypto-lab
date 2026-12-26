@@ -50,6 +50,18 @@ public class AuditEvent {
         return this;
     }
 
+    /** 다른 회사 자료를 요청했을 때의 대상 회사. tenant_id 는 요청한 사람의 회사다. */
+    public AuditEvent targetTenant(String targetTenantId) {
+        fields.put("target_tenant_id", targetTenantId);
+        return this;
+    }
+
+    /** 다른 회사 자료 조회를 허용한 근거. */
+    public AuditEvent grant(UUID grantId) {
+        fields.put("grant_id", grantId.toString());
+        return this;
+    }
+
     public AuditEvent dek(DekHandle dek) {
         fields.put("key_id", dek.kekName());
         fields.put("key_version", dek.kekVersion());
