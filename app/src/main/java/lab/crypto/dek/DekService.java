@@ -89,8 +89,12 @@ public class DekService {
         return open(row, ev);
     }
 
-    /** 암호화 1건을 예약한다. 상한(lab.dek-max-encryptions)에 도달했으면 거부. */
-    public void reserveEncryption(UUID dekId) {
+    /**
+     * 이 키가 아직 현재 키인지 확인하면서 암호화 1건을 센다. 저장과 같은 트랜잭션에서 불러야 한다 ({@link EncryptedWriter}).
+     *
+     * @return 그 사이 키가 바뀌었으면 false. 암호화 상한에 도달했으면 예외.
+     */
+    boolean reserveEncryption(UUID dekId) {
         int updated = jdbc.sql("""
                 UPDATE dek SET encrypt_count = encrypt_count + 1
                 WHERE dek_id = :id AND status = 'ACTIVE' AND encrypt_count < :max
@@ -98,9 +102,10 @@ public class DekService {
                 .param("id", dekId)
                 .param("max", props.dekMaxEncryptions())
                 .update();
-        if (updated == 0) {
+        if (updated == 0 && findById(dekId).filter(row -> row.status().equals("ACTIVE")).isPresent()) {
             throw new LabException(HttpStatus.CONFLICT, ReasonCode.DEK_EXHAUSTED);
         }
+        return updated == 1;
     }
 
     /**

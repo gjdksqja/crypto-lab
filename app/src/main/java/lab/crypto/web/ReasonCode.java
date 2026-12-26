@@ -9,7 +9,9 @@ public final class ReasonCode {
     public static final String TENANT_BLOCKED = "TENANT_BLOCKED";       // 403 회사 긴급 차단 중
     public static final String RECORD_NOT_FOUND = "RECORD_NOT_FOUND";   // 404
     public static final String DOC_NO_CONFLICT = "DOC_NO_CONFLICT";     // 409 같은 회사에 같은 문서 번호가 있음
+    public static final String RECORD_CHANGED = "RECORD_CHANGED";       // 409 재암호화하는 사이 문서가 바뀜
     public static final String DEK_EXHAUSTED = "DEK_EXHAUSTED";         // 409 DEK 암호화 상한 도달
+    public static final String DEK_SWITCHING = "DEK_SWITCHING";         // 503 저장하는 동안 키가 계속 바뀌어 재시도 상한 도달
     public static final String DECRYPT_FAILED = "DECRYPT_FAILED";       // 500 tag/AAD 불일치, 무결성 실패
     public static final String ENCRYPT_FAILED = "ENCRYPT_FAILED";       // 500
     public static final String KMS_FORBIDDEN = "KMS_FORBIDDEN";         // 502 OpenBao가 권한 거부 (권한 회수 또는 설정 오류)

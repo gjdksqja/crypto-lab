@@ -2,6 +2,7 @@ package lab.crypto.record;
 
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -14,6 +15,7 @@ import lab.crypto.crypto.Aad;
 import lab.crypto.crypto.AesGcm;
 import lab.crypto.dek.DekService;
 import lab.crypto.dek.DekService.DekHandle;
+import lab.crypto.dek.EncryptedWriter;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
 
@@ -27,7 +29,8 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li>읽기: 레코드 조회 → <b>회사 일치 확인(인가)</b> → DEK unwrap(OpenBao) → AES-GCM 복호화.
  *       인가 실패면 OpenBao 를 호출하지 않는다.</li>
- *   <li>쓰기: record_id 생성 → ACTIVE DEK → 암호화 건수 예약 → nonce 생성 → AAD 구성 → 암호화 → 저장.</li>
+ *   <li>쓰기: record_id 생성 → ACTIVE DEK → nonce 생성 → AAD 구성 → 암호화 → (키 확인 + 저장)을 한 트랜잭션으로.
+ *       마지막 단계는 {@link EncryptedWriter} 가 맡는다.</li>
  * </ol>
  */
 @Service
@@ -41,12 +44,14 @@ public class RecordService {
 
     private final JdbcClient jdbc;
     private final DekService deks;
+    private final EncryptedWriter writer;
     private final AuditLog audit;
     private final LabProperties props;
 
-    public RecordService(JdbcClient jdbc, DekService deks, AuditLog audit, LabProperties props) {
+    public RecordService(JdbcClient jdbc, DekService deks, EncryptedWriter writer, AuditLog audit, LabProperties props) {
         this.jdbc = jdbc;
         this.deks = deks;
+        this.writer = writer;
         this.audit = audit;
         this.props = props;
     }
@@ -74,14 +79,9 @@ public class RecordService {
             UUID recordId = UUID.randomUUID();
             String docNo = requestedDocNo == null ? "R-" + recordId : requestedDocNo;
             ev.target(recordId).docNo(docNo);
-            DekHandle dek = deks.forEncrypt(actor.tenantId(), ev);
-            try {
-                ev.dek(dek);
-                deks.reserveEncryption(dek.dekId());
-                byte[] nonce = AesGcm.newNonce();
-                byte[] aad = Aad.build(FMT_VER, actor.tenantId(), TABLE, fieldName, recordId, dek.dekId());
-                byte[] ct = AesGcm.encrypt(dek.key(), nonce, value.getBytes(StandardCharsets.UTF_8), aad);
-                jdbc.sql("""
+            DekHandle dek = writer.write(actor.tenantId(), ev, key -> {
+                Sealed sealed = seal(key, actor.tenantId(), fieldName, recordId, value.getBytes(StandardCharsets.UTF_8));
+                return () -> jdbc.sql("""
                         INSERT INTO record (record_id, tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct, created_by)
                         VALUES (:id, :t, :no, :f, :d, :v, :n, :c, :by)
                         """)
@@ -89,22 +89,20 @@ public class RecordService {
                         .param("t", actor.tenantId())
                         .param("no", docNo)
                         .param("f", fieldName)
-                        .param("d", dek.dekId())
+                        .param("d", key.dekId())
                         .param("v", FMT_VER)
-                        .param("n", nonce)
-                        .param("c", ct)
+                        .param("n", sealed.nonce())
+                        .param("c", sealed.ct())
                         .param("by", actor.actorId())
                         .update();
-                ev.allow();
-                return new CreatedRecord(recordId, actor.tenantId(), docNo, fieldName, dek.dekId(), dek.generation(),
-                        dek.kekName(), dek.kekVersion());
-            } catch (DuplicateKeyException e) { // (tenant_id, doc_no) 중복. 기존 문서는 그대로 둔다
-                throw new LabException(HttpStatus.CONFLICT, ReasonCode.DOC_NO_CONFLICT);
-            } catch (GeneralSecurityException e) {
-                throw new LabException(HttpStatus.INTERNAL_SERVER_ERROR, ReasonCode.ENCRYPT_FAILED);
-            } finally {
-                dek.destroy();
-            }
+            });
+            ev.allow();
+            return new CreatedRecord(recordId, actor.tenantId(), docNo, fieldName, dek.dekId(), dek.generation(),
+                    dek.kekName(), dek.kekVersion());
+        } catch (DuplicateKeyException e) { // (tenant_id, doc_no) 중복. 기존 문서는 그대로 둔다
+            LabException conflict = new LabException(HttpStatus.CONFLICT, ReasonCode.DOC_NO_CONFLICT);
+            ev.fail(conflict);
+            throw conflict;
         } catch (LabException e) {
             ev.fail(e);
             throw e;
@@ -223,6 +221,58 @@ public class RecordService {
         } finally {
             ev.emit();
         }
+    }
+
+    /**
+     * 옛 키로 암호화된 문서를 현재 키로 다시 암호화한다. 재암호화 작업(ReencryptJob)만 부른다.
+     * 바꾸는 것은 dek_id, nonce, ct 뿐이다. 읽은 뒤 문서가 바뀌었으면 덮어쓰지 않고 실패한다.
+     */
+    void reencrypt(RecordRow r) {
+        AuditEvent ev = audit.beginSystem("record.reencrypt", "reencrypt-job", r.tenantId()).target(r.recordId()).docNo(r.docNo());
+        try {
+            byte[] value = decrypt(r, ev).value().getBytes(StandardCharsets.UTF_8);
+            writer.write(r.tenantId(), ev, key -> {
+                Sealed sealed = seal(key, r.tenantId(), r.fieldName(), r.recordId(), value);
+                // 옛 암호문은 덮어쓰면 되돌릴 수 없으므로, 저장하기 전에 새 암호문이 풀리는지 확인한다
+                byte[] check = AesGcm.decrypt(key.key(), sealed.nonce(), sealed.ct(),
+                        Aad.build(FMT_VER, r.tenantId(), TABLE, r.fieldName(), r.recordId(), key.dekId()));
+                if (!Arrays.equals(check, value)) {
+                    throw new GeneralSecurityException("re-encryption check failed");
+                }
+                return () -> {
+                    int updated = jdbc.sql("""
+                            UPDATE record SET dek_id = :d, nonce = :n, ct = :c
+                            WHERE record_id = :id AND dek_id = :oldDek AND nonce = :oldNonce
+                            """)
+                            .param("d", key.dekId())
+                            .param("n", sealed.nonce())
+                            .param("c", sealed.ct())
+                            .param("id", r.recordId())
+                            .param("oldDek", r.dekId())
+                            .param("oldNonce", r.nonce())
+                            .update();
+                    if (updated != 1) { // 트랜잭션을 되돌린다. 다음 실행에서 다시 읽어 처리한다
+                        throw new LabException(HttpStatus.CONFLICT, ReasonCode.RECORD_CHANGED);
+                    }
+                };
+            });
+            ev.allow();
+        } catch (LabException e) {
+            ev.fail(e);
+            throw e;
+        } finally {
+            ev.emit();
+        }
+    }
+
+    private record Sealed(byte[] nonce, byte[] ct) {
+    }
+
+    private static Sealed seal(DekHandle dek, String tenantId, String fieldName, UUID recordId, byte[] value)
+            throws GeneralSecurityException {
+        byte[] nonce = AesGcm.newNonce();
+        byte[] aad = Aad.build(FMT_VER, tenantId, TABLE, fieldName, recordId, dek.dekId());
+        return new Sealed(nonce, AesGcm.encrypt(dek.key(), nonce, value, aad));
     }
 
     /** 인가가 끝난 행만 넘긴다. 이 메서드는 권한을 확인하지 않는다. */

@@ -1,0 +1,23 @@
+{
+  "scenario_id": "K06-load",
+  "title": "A 와 B 가 계속 저장하는 동안 세 번 전환",
+  "started_at": "2026-12-26T11:27:08.696967+00:00",
+  "steps": [
+    {
+      "step": "저장 중 전환",
+      "writes": 558,
+      "failed": 0,
+      "reasons": [],
+      "switches": 3,
+      "dek_generations_used": 4,
+      "writes_retried": 0,
+      "old_dek_documents_after_each_switch": [
+        0,
+        0,
+        0
+      ],
+      "unreadable": 0
+    }
+  ],
+  "finished_at": "2026-12-26T11:27:14.776613+00:00"
+}

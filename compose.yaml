@@ -65,6 +65,18 @@ services:
       <<: *app-env
       LAB_INSTANCE_ID: app-b
 
+  # 재암호화: 평소에는 뜨지 않는다. `python scripts/lab.py reencrypt` 가 한 번 실행하고 끝낸다
+  reencrypt:
+    <<: *app
+    profiles: ["job"]
+    ports: []
+    env_file:
+      - ../crypto-lab-secrets/reencrypt-db.env   # 암호문을 수정할 수 있는 전용 DB 계정 (lab_reencrypt)
+      - ../crypto-lab-secrets/app.env
+    environment:
+      <<: *app-env
+      LAB_INSTANCE_ID: reencrypt-job
+
 secrets:
   build_extra_ca:
     file: ../crypto-lab-secrets/build-extra-ca.pem

@@ -195,6 +195,7 @@ Content-Type: application/json
 | 500 | ENCRYPT_FAILED, INTERNAL_ERROR | |
 | 502 | KMS_FORBIDDEN, KMS_ERROR | OpenBao가 권한 거부/형식 오류 (설정 문제) |
 | 403 | TENANT_BLOCKED | 회사 긴급 차단 중 |
+| 503 | DEK_SWITCHING | 저장하는 동안 키가 계속 바뀌어 재시도 3번을 넘김 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 
@@ -218,6 +219,7 @@ Content-Type: application/json
 | result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
 | target_tenant_id, grant_id | 다른 회사 자료를 요청한 경우의 대상 회사와 허용 근거. `tenant_id`는 요청한 사람의 회사 |
 | dek_cache | `hit`(캐시의 키 사용), `miss`(KMS로 품), `null`(키를 쓰는 단계까지 가지 않음, 예: 권한 거부) |
+| dek_retries | 저장하는 사이 키가 바뀌어 다시 암호화한 횟수 (저장과 재암호화만) |
 | kms_ops | 이 요청에서 성공한 KMS 호출. `[]`만으로는 키를 안 썼다고 볼 수 없다. `dek_cache`를 함께 본다 |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 
@@ -231,6 +233,7 @@ Content-Type: application/json
 |---|---|---|
 | `postgres.env` | DB 관리자 계정 `lab` | compose (postgres), `lab.py`, 테스트 |
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
+| `reencrypt-db.env` | 재암호화 전용 DB 계정 `lab_reencrypt` | compose (reencrypt) |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |

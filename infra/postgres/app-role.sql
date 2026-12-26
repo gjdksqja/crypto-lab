@@ -13,3 +13,16 @@ GRANT USAGE ON SCHEMA public TO lab_app;
 GRANT SELECT ON tenant, app_user, access_grant TO lab_app;  -- 허가는 조회만. 앱이 스스로 허가를 만들 수 없다
 GRANT SELECT, INSERT ON record TO lab_app;
 GRANT SELECT, INSERT, UPDATE (encrypt_count) ON dek TO lab_app;
+
+-- 재암호화 작업 전용 계정 lab_reencrypt. 웹 서버(lab_app)는 저장된 암호문을 수정할 수 없고, 이 계정만 할 수 있다.
+-- 바꿀 수 있는 것은 dek_id, nonce, ct 뿐이다. 새 문서 추가, 문서 번호 수정, 사용자와 허가 조회는 할 수 없다.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_reencrypt;
+REVOKE UPDATE (dek_id, nonce, ct) ON record FROM lab_reencrypt;
+REVOKE UPDATE (encrypt_count) ON dek FROM lab_reencrypt;
+
+GRANT CONNECT ON DATABASE cryptolab TO lab_reencrypt;
+GRANT USAGE ON SCHEMA public TO lab_reencrypt;
+
+GRANT SELECT ON tenant TO lab_reencrypt;
+GRANT SELECT, UPDATE (dek_id, nonce, ct) ON record TO lab_reencrypt;
+GRANT SELECT, INSERT, UPDATE (encrypt_count) ON dek TO lab_reencrypt;

@@ -32,6 +32,11 @@ public class AuditLog {
         return new AuditEvent(this, instanceId, action, actor);
     }
 
+    /** 사용자 요청이 아닌 내부 작업의 기록. */
+    public AuditEvent beginSystem(String action, String jobName, String tenantId) {
+        return new AuditEvent(this, instanceId, action, new Actor(jobName, tenantId)).system();
+    }
+
     void write(Map<String, Object> fields) {
         AUDIT.info(toJson(fields));
     }

@@ -1,0 +1,17 @@
+{
+  "scenario_id": "K06-before-check",
+  "title": "B 가 키 확인 직전에 멈춘 사이 전환 확정",
+  "started_at": "2026-12-26T11:27:04.728519+00:00",
+  "steps": [
+    {
+      "step": "전환 확정 뒤 B 재개",
+      "status": 201,
+      "reason_code": null,
+      "used_old_dek": false,
+      "dek_retries": 1,
+      "old_dek_new_documents": 0,
+      "readable_on_a": 200
+    }
+  ],
+  "finished_at": "2026-12-26T11:27:05.813419+00:00"
+}

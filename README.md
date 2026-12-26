@@ -40,6 +40,8 @@ C:\dev\crypto-lab
 │     ├─ crypto/Aad.java            # ★ AAD 바이트열 구성 (길이 접두사)
 │     ├─ kms/Kms.java, KmsRegistry.java  # ★ KMS 인터페이스, DB에 적힌 KMS 고르기
 │     ├─ kms/TransitClient.java     # ★ OpenBao 호출: datakey 발급, unwrap
+│     ├─ dek/EncryptedWriter.java   # ★ 키 확인과 저장을 한 트랜잭션으로, 키가 바뀌면 다시 암호화
+│     ├─ record/ReencryptJob.java   # ★ 옛 키 문서를 현재 키로 바꾸는 별도 작업
 │     ├─ dek/DekCache.java          # ★ 푼 데이터 키 캐시 (1시간, 서버마다 따로)
 │     ├─ dek/DekService.java        # ★ 회사별 DEK 세대: 생성, 조회, 암호화 건수 상한
 │     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
@@ -114,6 +116,7 @@ docker compose logs app-a --no-log-prefix | Select-String '"action"'
 
 ## 주의
 
+- 키 교체: `keys`, `rotate-kek`, `rewrap`, `switch-dek`, `reencrypt` (각각 `--tenant`). 순서는 DESIGN.md 13절. 백업이 생기기 전에는 `tenant-c`에서만 실행한다.
 - 회사 긴급 차단: `python scripts/lab.py block --tenant tenant-b --reason "..."`, 해제는 `unblock --tenant tenant-b`.
 - 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
 - 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`(3회차에 생성)에 둔다. 둘 다 저장소와 OneDrive 밖이다. 비밀 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.

@@ -19,7 +19,8 @@ ALTER TABLE tenant ADD COLUMN IF NOT EXISTS blocked_reason TEXT
 
 INSERT INTO tenant (tenant_id, kms_id, kek_name) VALUES
     ('tenant-a', 'openbao-main', 'tenant-a-kek'),
-    ('tenant-b', 'openbao-main', 'tenant-b-kek')
+    ('tenant-b', 'openbao-main', 'tenant-b-kek'),
+    ('tenant-c', 'openbao-main', 'tenant-c-kek')     -- 키 교체 시험용
 ON CONFLICT (tenant_id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS app_user (

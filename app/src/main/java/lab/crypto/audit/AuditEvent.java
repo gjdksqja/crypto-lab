@@ -40,6 +40,12 @@ public class AuditEvent {
         fields.put("action", action);
     }
 
+    /** 사용자가 아니라 재암호화 같은 내부 작업이 한 일로 표시한다. */
+    AuditEvent system() {
+        fields.put("actor_type", "system");
+        return this;
+    }
+
     public AuditEvent target(Object targetId) {
         fields.put("target_id", targetId == null ? null : targetId.toString());
         return this;
@@ -74,6 +80,11 @@ public class AuditEvent {
     /** 데이터 키를 캐시에서 찾았는지. 이 값이 없으면 키를 쓰는 단계까지 가지 않은 요청이다. */
     public void dekCache(boolean hit) {
         fields.put("dek_cache", hit ? "hit" : "miss");
+    }
+
+    /** 저장하는 사이 키가 바뀌어 다시 암호화한 횟수. */
+    public void dekRetries(int count) {
+        fields.put("dek_retries", count);
     }
 
     /** 이번 요청에서 KMS 호출에 성공한 기록 (예: "unwrap:tenant-a-kek:v1"). 비어 있어도 캐시로 키를 썼을 수 있다. */

@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -39,12 +40,14 @@ APP_A = "http://127.0.0.1:8081"
 APP_B = "http://127.0.0.1:8082"
 APPS = {"app-a": APP_A, "app-b": APP_B}
 
-TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek"}
+TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek",
+           "tenant-c": "tenant-c-kek"}  # tenant-c: 키 교체 시험용
 USERS = {  # actor_id -> tenant_id (가상 사용자)
     "alice": "tenant-a",
     "amy": "tenant-a",
     "bob": "tenant-b",
     "ben": "tenant-b",
+    "carol": "tenant-c",
 }
 
 INIT_FILE = SECRETS / "openbao-init.json"
@@ -52,6 +55,7 @@ ADMIN_FILE = SECRETS / "kms-admin-token.json"
 APP_ENV = SECRETS / "app.env"
 PG_ENV = SECRETS / "postgres.env"      # DB 관리자 계정: 테이블 관리, 시험, 백업
 APP_DB_ENV = SECRETS / "app-db.env"    # 앱 전용 DB 계정: 서버만 사용
+REENC_DB_ENV = SECRETS / "reencrypt-db.env"  # 재암호화 전용 DB 계정: 재암호화 작업만 사용
 API_KEYS = SECRETS / "api-keys.json"
 BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
@@ -164,6 +168,9 @@ def bootstrap() -> None:
     if not APP_DB_ENV.exists():
         write_secret(APP_DB_ENV, f"LAB_DB_USER=lab_app\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
         log("app-db.env 생성 (crypto-lab-secrets/)")
+    if not REENC_DB_ENV.exists():
+        write_secret(REENC_DB_ENV, f"LAB_DB_USER=lab_reencrypt\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
+        log("reencrypt-db.env 생성 (crypto-lab-secrets/)")
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
 
@@ -271,17 +278,19 @@ def setup_kms() -> None:
 
 def migrate() -> None:
     """관리자 계정으로 테이블과 앱 계정 권한을 맞춘다. 앱은 이 작업을 할 권한이 없다."""
-    password = read_env(APP_DB_ENV)["LAB_DB_PASSWORD"]
-    psql("\n".join([
-        "SET client_min_messages = warning;",
-        "SET log_min_error_statement = panic;",  # 비밀번호가 든 문장이 DB 로그에 남지 않게 한다
-        "SELECT 'CREATE ROLE lab_app' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'lab_app') \\gexec",
-        "ALTER ROLE lab_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
-        f"PASSWORD '{password}';",
-    ]))
+    for env_file in (APP_DB_ENV, REENC_DB_ENV):
+        account = read_env(env_file)
+        role = account["LAB_DB_USER"]
+        psql("\n".join([
+            "SET client_min_messages = warning;",
+            "SET log_min_error_statement = panic;",  # 비밀번호가 든 문장이 DB 로그에 남지 않게 한다
+            f"SELECT 'CREATE ROLE {role}' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') \\gexec",
+            f"ALTER ROLE {role} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
+            f"PASSWORD '{account['LAB_DB_PASSWORD']}';",
+        ]))
     sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
-    log("테이블과 앱 DB 계정(lab_app) 권한 적용")
+    log("테이블과 DB 계정(lab_app, lab_reencrypt) 권한 적용")
 
 
 def app() -> None:
@@ -363,6 +372,65 @@ def grant_access(actor: str, tenant: str, reason: str, granted_by: str, hours: f
 def revoke_access(grant_id: str) -> bool:
     return psql(f"UPDATE access_grant SET revoked_at = now() WHERE grant_id = {quote(grant_id)} "
                 "AND revoked_at IS NULL RETURNING grant_id;") != ""
+
+
+def kek_version(tenant: str) -> int:
+    status, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{TENANTS[tenant]}", token=admin_token())
+    if status != 200:
+        raise RuntimeError(f"KEK 조회 실패: HTTP {status}")
+    return body["data"]["latest_version"]
+
+
+def rotate_kek(tenant: str) -> int:
+    """KEK 회전. 이후에 잠그는 데이터 키부터 새 버전을 쓴다. 기존 데이터 키와 문서는 그대로다."""
+    status, _ = http("POST", f"{BAO_ADDR}/v1/transit/keys/{TENANTS[tenant]}/rotate", token=admin_token())
+    if status not in (200, 204):
+        raise RuntimeError(f"KEK 회전 실패: HTTP {status}")
+    return kek_version(tenant)
+
+
+def rewrap(tenant: str) -> int:
+    """이미 잠긴 데이터 키를 KEK 최신 버전으로 다시 잠근다. 평문 데이터 키는 OpenBao 밖으로 나오지 않는다."""
+    rows = [r.split("|") for r in psql(f"SELECT dek_id, kek_name, wrapped_dek FROM dek WHERE tenant_id = {quote(tenant)};").splitlines()]
+    for dek_id, kek, wrapped in rows:
+        status, body = http("POST", f"{BAO_ADDR}/v1/transit/rewrap/{kek}", {"ciphertext": wrapped}, token=admin_token())
+        if status != 200:
+            raise RuntimeError(f"재포장 실패: HTTP {status} (dek_id={dek_id})")
+        fresh = body["data"]["ciphertext"]
+        psql(f"UPDATE dek SET wrapped_dek = {quote(fresh)}, kek_version = {int(fresh.split(':')[1][1:])} "
+             f"WHERE dek_id = {quote(dek_id)} AND wrapped_dek = {quote(wrapped)};")
+    return len(rows)
+
+
+def reencrypt(tenant: str, limit: int | None = None) -> dict[str, int]:
+    """은퇴한 데이터 키를 쓰는 문서를 현재 키로 다시 암호화한다. limit 건까지만 하고 멈출 수 있다."""
+    args = ["--spring.main.web-application-type=none", "--lab.job=reencrypt", f"--lab.job-tenant={tenant}"]
+    if limit is not None:
+        args.append(f"--lab.job-limit={limit}")
+    out = compose("--profile", "job", "run", "--rm", "--no-deps", "-T", "reencrypt", *args, capture=True, check=False)
+    found = re.search(r"reencrypt finished: \S+ converted=(\d+) failed=(\d+) remaining=(\d+)", out.stdout)
+    if out.returncode or not found:
+        raise RuntimeError(f"재암호화 작업 실패: exit {out.returncode}")
+    return dict(zip(("converted", "failed", "remaining"), map(int, found.groups())))
+
+
+def list_keys() -> None:
+    print("회사 | 세대 | 상태 | KMS | KEK 버전 | 문서 수")
+    print(psql("SELECT d.tenant_id, d.generation, d.status, d.kms_id, d.kek_version, count(r.record_id) "
+               "FROM dek d LEFT JOIN record r USING (dek_id) GROUP BY d.dek_id ORDER BY 1, 2;"))
+
+
+def switch_dek(tenant: str) -> tuple[str, int]:
+    """데이터 키 세대 전환. 지금 키를 은퇴시키면 앱이 다음 저장 때 새 세대를 만든다.
+    (은퇴한 dek_id, 전환이 확정된 직후 그 키를 쓰는 문서 수)"""
+    old = psql(f"UPDATE dek SET status = 'RETIRED' WHERE tenant_id = {quote(tenant)} AND status = 'ACTIVE' RETURNING dek_id;")
+    if not old:
+        raise ValueError("사용 중인 데이터 키가 없습니다")
+    return old, docs_using(old)
+
+
+def docs_using(dek_id: str) -> int:
+    return int(psql(f"SELECT count(*) FROM record WHERE dek_id = {quote(dek_id)};"))
 
 
 def block_tenant(tenant: str, reason: str) -> bool:
@@ -454,6 +522,13 @@ def main() -> None:
     b.add_argument("--reason", required=True)
     u = sub.add_parser("unblock", help="회사 긴급 차단 해제")
     u.add_argument("--tenant", required=True, choices=TENANTS)
+    sub.add_parser("keys", help="데이터 키 세대와 문서 수")
+    for name, text in (("rotate-kek", "KEK 회전"), ("rewrap", "잠긴 데이터 키를 최신 KEK 로 다시 잠그기"),
+                       ("switch-dek", "데이터 키 세대 전환"), ("reencrypt", "옛 키 문서를 현재 키로 다시 암호화")):
+        k = sub.add_parser(name, help=text)
+        k.add_argument("--tenant", required=True, choices=TENANTS)
+        if name == "reencrypt":
+            k.add_argument("--limit", type=int, help="이만큼만 처리하고 멈춤")
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.step == "grants":
@@ -467,6 +542,18 @@ def main() -> None:
             raise SystemExit(f"[lab] DB가 허가를 거부했습니다: {e.stderr.strip().splitlines()[0]}")
     elif args.step == "revoke":
         log("회수 완료" if revoke_access(args.id) else "회수할 허가가 없습니다 (없거나 이미 회수됨)")
+    elif args.step == "keys":
+        list_keys()
+    elif args.step == "rotate-kek":
+        log(f"KEK 최신 버전: v{rotate_kek(args.tenant)}")
+    elif args.step == "rewrap":
+        log(f"데이터 키 {rewrap(args.tenant)}개를 다시 잠금")
+    elif args.step == "switch-dek":
+        old, docs = switch_dek(args.tenant)
+        log(f"옛 키 은퇴: {old} (이 키를 쓰는 문서 {docs}건). 새 키는 다음 저장 때 만들어짐")
+    elif args.step == "reencrypt":
+        r = reencrypt(args.tenant, args.limit)
+        log(f"다시 암호화 {r['converted']}건, 실패 {r['failed']}건, 남은 옛 키 문서 {r['remaining']}건")
     elif args.step == "block":
         log("차단 완료. 다음 요청부터 거부" if block_tenant(args.tenant, args.reason) else "이미 차단 중")
     elif args.step == "unblock":

@@ -79,3 +79,24 @@ def test_db01_app_role_boundary(evidence):
     assert denied == dict.fromkeys(DENIED, "42501")
     assert allowed == dict.fromkeys(ALLOWED, "00000")
     assert control == dict.fromkeys(harmless, "00000")
+
+
+@pytest.mark.scenario("DB-02", "재암호화 전용 DB 계정의 권한 경계")
+def test_db02_reencrypt_role_boundary(evidence):
+    denied = sqlstates("lab_reencrypt", {
+        "문서 추가": "INSERT INTO record (record_id) VALUES (gen_random_uuid())",
+        "문서 삭제": "DELETE FROM record WHERE false",
+        "문서 번호 수정": "UPDATE record SET doc_no = doc_no WHERE false",
+        "문서 회사 변경": "UPDATE record SET tenant_id = tenant_id WHERE false",
+        "사용자 조회": "SELECT count(*) FROM app_user",
+        "예외 허가 조회": "SELECT count(*) FROM access_grant",
+        "데이터 키 상태 수정": "UPDATE dek SET status = status WHERE false",
+        "회사 차단 해제": "UPDATE tenant SET blocked_at = NULL, blocked_reason = NULL WHERE false",
+    })
+    allowed = sqlstates("lab_reencrypt", {
+        "암호문 교체": "UPDATE record SET dek_id = dek_id, nonce = nonce, ct = ct WHERE false",
+        "문서 조회": "SELECT count(ct) FROM record",
+    })
+    evidence.step("lab_reencrypt 거부 시험", sqlstate=denied)
+    evidence.step("lab_reencrypt 허용 시험", sqlstate=allowed)
+    assert set(denied.values()) == {"42501"} and set(allowed.values()) == {"00000"}
