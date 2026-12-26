@@ -35,7 +35,10 @@ services:
       retries: 20
 
   app-a:
-    build: ./app
+    build:
+      context: ./app
+      secrets:
+        - build_extra_ca           # 빌드 단계에서만 쓰는 추가 루트 인증서 (비어 있을 수 있음)
     image: crypto-lab-app:local
     ports:
       - "127.0.0.1:8081:8080"
@@ -52,6 +55,10 @@ services:
         condition: service_healthy
       openbao:
         condition: service_healthy
+
+secrets:
+  build_extra_ca:
+    file: ../crypto-lab-secrets/build-extra-ca.pem
 
 volumes:
   openbao-data:

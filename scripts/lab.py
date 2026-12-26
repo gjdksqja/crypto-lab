@@ -46,6 +46,7 @@ ADMIN_FILE = SECRETS / "kms-admin-token.json"
 APP_ENV = SECRETS / "app.env"
 PG_ENV = SECRETS / "postgres.env"
 API_KEYS = SECRETS / "api-keys.json"
+BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
 
 # ---------------------------------------------------------------- helpers
@@ -153,6 +154,8 @@ def bootstrap() -> None:
         log("postgres.env 생성 (crypto-lab-secrets/)")
     else:
         log("postgres.env 이미 있음")
+    if not BUILD_CA.exists():
+        write_secret(BUILD_CA, "")
 
 
 def up() -> None:
