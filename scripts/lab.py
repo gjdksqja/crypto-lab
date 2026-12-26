@@ -5,6 +5,7 @@
     python scripts/lab.py status       # 컨테이너·OpenBao·키 버전 상태
     python scripts/lab.py unseal       # OpenBao 컨테이너 재시작 후 unseal
     python scripts/lab.py grant --actor alice --tenant tenant-b --doc D7 --by manager --reason "문의 확인" --hours 1
+    python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -364,6 +365,17 @@ def revoke_access(grant_id: str) -> bool:
                 "AND revoked_at IS NULL RETURNING grant_id;") != ""
 
 
+def block_tenant(tenant: str, reason: str) -> bool:
+    """회사 긴급 차단. 모든 서버에서 다음 요청부터 이 회사 자료의 조회와 저장을 거부한다."""
+    return psql(f"UPDATE tenant SET blocked_at = now(), blocked_reason = {quote(reason)} "
+                f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NULL RETURNING tenant_id;") != ""
+
+
+def unblock_tenant(tenant: str) -> bool:
+    return psql("UPDATE tenant SET blocked_at = NULL, blocked_reason = NULL "
+                f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NOT NULL RETURNING tenant_id;") != ""
+
+
 def list_grants() -> None:
     print(psql("SELECT grant_id, actor_id, target_tenant_id, resource_type, scope, coalesce(doc_no, '-'), "
                "CASE WHEN revoked_at IS NOT NULL THEN '회수됨' WHEN expires_at <= now() THEN '만료' ELSE '유효' END, "
@@ -437,6 +449,11 @@ def main() -> None:
     g.add_argument("--hours", type=float, default=1)
     r = sub.add_parser("revoke", help="예외 허가 회수")
     r.add_argument("--id", required=True)
+    b = sub.add_parser("block", help="회사 긴급 차단")
+    b.add_argument("--tenant", required=True, choices=TENANTS)
+    b.add_argument("--reason", required=True)
+    u = sub.add_parser("unblock", help="회사 긴급 차단 해제")
+    u.add_argument("--tenant", required=True, choices=TENANTS)
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.step == "grants":
@@ -450,6 +467,10 @@ def main() -> None:
             raise SystemExit(f"[lab] DB가 허가를 거부했습니다: {e.stderr.strip().splitlines()[0]}")
     elif args.step == "revoke":
         log("회수 완료" if revoke_access(args.id) else "회수할 허가가 없습니다 (없거나 이미 회수됨)")
+    elif args.step == "block":
+        log("차단 완료. 다음 요청부터 거부" if block_tenant(args.tenant, args.reason) else "이미 차단 중")
+    elif args.step == "unblock":
+        log("차단 해제" if unblock_tenant(args.tenant) else "차단 중이 아님")
     else:
         STEPS[args.step]()
 

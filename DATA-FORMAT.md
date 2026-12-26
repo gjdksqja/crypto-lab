@@ -59,6 +59,7 @@
 |---|---|---|
 | tenant_id | TEXT PK | `tenant-a` |
 | kms_id | TEXT | `openbao-main` |
+| blocked_at, blocked_reason | TIMESTAMPTZ, TEXT | 평소 NULL. 값이 있으면 긴급 차단 중 |
 | kek_name | TEXT UNIQUE | `tenant-a-kek` |
 
 ### `app_user` — 호출자 (인증용)
@@ -193,6 +194,7 @@ Content-Type: application/json
 | 500 | DECRYPT_FAILED | tag/AAD 불일치, 변조, DEK 회사 불일치 |
 | 500 | ENCRYPT_FAILED, INTERNAL_ERROR | |
 | 502 | KMS_FORBIDDEN, KMS_ERROR | OpenBao가 권한 거부/형식 오류 (설정 문제) |
+| 403 | TENANT_BLOCKED | 회사 긴급 차단 중 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 

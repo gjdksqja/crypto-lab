@@ -24,6 +24,7 @@ DENIED = {
     "사용자 추가": "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256) VALUES ('x', 'tenant-a', 'x')",
     "사용자 회사 변경": "UPDATE app_user SET tenant_id = tenant_id WHERE false",
     "회사 수정": "UPDATE tenant SET kek_name = kek_name WHERE false",
+    "회사 차단 해제": "UPDATE tenant SET blocked_at = NULL, blocked_reason = NULL WHERE false",
     "예외 허가 추가": "INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, "
                  "reason, granted_by, expires_at) VALUES ('alice', 'tenant-b', 'READ', 'contact', 'ONE', 'x', "
                  "'x', 'x', now() + interval '1 hour')",

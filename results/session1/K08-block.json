@@ -1,0 +1,92 @@
+{
+  "scenario_id": "K08-block",
+  "title": "캐시에 키가 있어도 회사 긴급 차단은 모든 서버에서 바로 적용",
+  "started_at": "2026-12-26T10:56:12.405546+00:00",
+  "steps": [
+    {
+      "step": "차단 후 첫 조회",
+      "result": {
+        "app-a": [
+          403,
+          "TENANT_BLOCKED"
+        ],
+        "app-b": [
+          403,
+          "TENANT_BLOCKED"
+        ],
+        "k08-check": [
+          403,
+          "TENANT_BLOCKED"
+        ],
+        "k08-nocheck": [
+          403,
+          "TENANT_BLOCKED"
+        ]
+      },
+      "dek_cache": {
+        "app-a": null,
+        "app-b": null,
+        "k08-check": null,
+        "k08-nocheck": null
+      }
+    },
+    {
+      "step": "차단 후 저장",
+      "reason_code": {
+        "app-a": "TENANT_BLOCKED",
+        "app-b": "TENANT_BLOCKED",
+        "k08-check": "TENANT_BLOCKED",
+        "k08-nocheck": "TENANT_BLOCKED"
+      }
+    },
+    {
+      "step": "다른 회사(A) 조회",
+      "result": {
+        "app-a": [
+          200,
+          null
+        ],
+        "app-b": [
+          200,
+          null
+        ],
+        "k08-check": [
+          200,
+          null
+        ],
+        "k08-nocheck": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "step": "확인 간격 뒤 캐시의 키 제거",
+      "server": "k08-check",
+      "removed": true
+    },
+    {
+      "step": "해제 후 첫 조회",
+      "result": {
+        "app-a": [
+          200,
+          null
+        ],
+        "app-b": [
+          200,
+          null
+        ],
+        "k08-check": [
+          200,
+          null
+        ],
+        "k08-nocheck": [
+          200,
+          null
+        ]
+      },
+      "k08_check_dek_cache": "miss"
+    }
+  ],
+  "finished_at": "2026-12-26T10:56:17.852158+00:00"
+}

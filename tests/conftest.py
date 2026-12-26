@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,6 +25,28 @@ def environment_ready():
     for name, base in lab.APPS.items():
         if lab.http("GET", f"{base}/api/health")[0] != 200:
             pytest.exit(f"{name} 가 응답하지 않습니다. `python scripts/lab.py status` 로 확인하세요.", returncode=2)
+
+
+@contextmanager
+def temp_servers(specs: dict[str, tuple[int, dict[str, str]]]):
+    """app-b 와 같은 이미지·설정에 환경 변수만 다른 임시 서버. {이름: (포트, 환경 변수)}"""
+    names = [f"crypto-lab-{n}" for n in specs]
+    try:
+        for name, (port, env) in specs.items():
+            flags = [x for k, v in {**env, "LAB_INSTANCE_ID": name}.items() for x in ("-e", f"{k}={v}")]
+            lab.compose("run", "-d", "--rm", "--no-deps", "--name", f"crypto-lab-{name}",
+                        "-p", f"127.0.0.1:{port}:8080", *flags, "app-b", capture=True)
+        for name, (port, _) in specs.items():
+            lab.wait_app(name, f"http://127.0.0.1:{port}")
+        yield lab.APPS | {name: f"http://127.0.0.1:{port}" for name, (port, _) in specs.items()}
+    finally:
+        subprocess.run(["docker", "rm", "-f", *names], capture_output=True)
+
+
+def server_log(server: str) -> list[str]:
+    container = f"crypto-lab-{server}" + ("-1" if server in lab.APPS else "")
+    return subprocess.run(["docker", "logs", "--since", "3m", container],
+                          capture_output=True, encoding="utf-8").stdout.splitlines()
 
 
 class Evidence:

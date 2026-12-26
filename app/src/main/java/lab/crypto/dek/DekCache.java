@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -69,6 +70,15 @@ public class DekCache {
             oldest.remove();
         }
         entries.put(key, new Entry(dek.clone(), nanoTime.getAsLong()));
+    }
+
+    public synchronized void remove(Key key) {
+        wipe(entries.remove(key));
+    }
+
+    public synchronized List<Key> keys() {
+        removeExpired();
+        return List.copyOf(entries.keySet());
     }
 
     /** 요청이 없어도 만료된 키가 메모리에 남지 않게 한다. */

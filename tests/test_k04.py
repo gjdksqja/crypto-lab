@@ -7,39 +7,27 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import time
 
 import pytest
 
 import lab
-from conftest import RUN_ID
+from conftest import RUN_ID, server_log, temp_servers
 from test_session1 import wait_bao_responds
 
 SHORT_TTL = 15  # 초
-TEMP = {"k04-nocache": ("0s", 8083), "k04-short": (f"{SHORT_TTL}s", 8084)}
-BASE = lab.APPS | {name: f"http://127.0.0.1:{port}" for name, (_, port) in TEMP.items()}
+TEMP = {"k04-nocache": (8083, {"LAB_DEK_CACHE_TTL": "0s"}), "k04-short": (8084, {"LAB_DEK_CACHE_TTL": f"{SHORT_TTL}s"})}
 
 
 @pytest.fixture(scope="module")
 def temp_apps():
-    names = [f"crypto-lab-{n}" for n in TEMP]
-    try:
-        for (name, (ttl, port)), container in zip(TEMP.items(), names):
-            lab.compose("run", "-d", "--rm", "--no-deps", "--name", container, "-p", f"127.0.0.1:{port}:8080",
-                        "-e", f"LAB_DEK_CACHE_TTL={ttl}", "-e", f"LAB_INSTANCE_ID={name}", "app-b", capture=True)
-        for name in TEMP:
-            lab.wait_app(name, BASE[name])
-        yield
-    finally:
-        subprocess.run(["docker", "rm", "-f", *names], capture_output=True)
+    with temp_servers(TEMP) as base:
+        yield base
 
 
 def key_use(server: str, doc_no: str) -> list[tuple[str | None, int]]:
     """이 서버의 감사 기록에서 문서 조회 순서대로 (캐시 결과, 키 서버 호출 수)."""
-    container = f"crypto-lab-{server}" + ("-1" if server in lab.APPS else "")
-    out = subprocess.run(["docker", "logs", "--since", "3m", container], capture_output=True, encoding="utf-8").stdout
-    events = [json.loads(x) for x in out.splitlines() if x.startswith("{") and doc_no in x]
+    events = [json.loads(x) for x in server_log(server) if x.startswith("{") and doc_no in x]
     assert all(e["instance_id"] == server for e in events)
     return [(e["dek_cache"], len(e["kms_ops"])) for e in events if e["action"] == "record.read"]
 
@@ -53,7 +41,7 @@ def test_k04_cache(evidence, temp_apps):
     rid = created["record_id"]
 
     def read(server: str, actor: str = "alice", no: str = doc) -> tuple[int, str | None]:
-        status, body = lab.read_doc(actor, no, base=BASE[server])
+        status, body = lab.read_doc(actor, no, base=temp_apps[server])
         if status == 200 and actor == "alice":
             assert body["value"] == text
         assert status == 200 or "value" not in body
@@ -128,10 +116,10 @@ def test_kms01_unknown_kms(evidence, temp_apps):
     before = lab.psql(f"SELECT kms_id FROM dek {where};")
     try:
         lab.psql(f"UPDATE dek SET kms_id = 'not-registered' {where};")
-        status, body = lab.read_doc("alice", doc, base=BASE["k04-nocache"])
+        status, body = lab.read_doc("alice", doc, base=temp_apps["k04-nocache"])
     finally:
         lab.psql(f"UPDATE dek SET kms_id = {lab.quote(before)} {where};")
-    s_after, _ = lab.read_doc("alice", doc, base=BASE["k04-nocache"])
+    s_after, _ = lab.read_doc("alice", doc, base=temp_apps["k04-nocache"])
     evidence.step("등록하지 않은 KMS 로 바꾼 뒤 조회", status=status, reason_code=body.get("reason_code"))
     evidence.step("원래 KMS 로 되돌린 뒤 조회", kms_id=before, status=s_after)
     assert before == "openbao-main"

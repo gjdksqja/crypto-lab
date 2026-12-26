@@ -12,6 +12,11 @@ ALTER TABLE tenant ADD COLUMN IF NOT EXISTS kms_id TEXT;
 UPDATE tenant SET kms_id = 'openbao-main' WHERE kms_id IS NULL;
 ALTER TABLE tenant ALTER COLUMN kms_id SET NOT NULL;
 
+-- 회사 긴급 차단. 값이 있으면 이 회사 자료의 조회와 저장을 모두 거부한다. 앱 계정은 바꿀 수 없다
+ALTER TABLE tenant ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
+ALTER TABLE tenant ADD COLUMN IF NOT EXISTS blocked_reason TEXT
+    CONSTRAINT tenant_block_reason CHECK ((blocked_at IS NULL) = (blocked_reason IS NULL));
+
 INSERT INTO tenant (tenant_id, kms_id, kek_name) VALUES
     ('tenant-a', 'openbao-main', 'tenant-a-kek'),
     ('tenant-b', 'openbao-main', 'tenant-b-kek')

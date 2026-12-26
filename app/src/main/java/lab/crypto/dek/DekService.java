@@ -11,9 +11,12 @@ import lab.crypto.kms.KmsRegistry;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
@@ -28,6 +31,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class DekService {
+
+    private static final Logger log = LoggerFactory.getLogger(DekService.class);
 
     private final JdbcClient jdbc;
     private final KmsRegistry kms;
@@ -59,6 +64,7 @@ public class DekService {
 
     /** 새 데이터를 암호화할 DEK: 회사의 ACTIVE DEK (없으면 생성). */
     public DekHandle forEncrypt(String tenantId, AuditEvent ev) {
+        requireNotBlocked(tenantId);
         Optional<DekRow> active = findActive(tenantId);
         if (active.isEmpty()) {
             Optional<DekHandle> created = createActive(tenantId, ev);
@@ -75,11 +81,8 @@ public class DekService {
 
     /** 저장된 데이터를 복호화할 DEK: 레코드가 가리키는 dek_id. 회사가 다르면 무결성 실패로 본다. */
     public DekHandle forDecrypt(UUID dekId, String expectedTenantId, AuditEvent ev) {
-        DekRow row = jdbc.sql("SELECT * FROM dek WHERE dek_id = :id")
-                .param("id", dekId)
-                .query(DekRow.class)
-                .optional()
-                .orElseThrow(LabException::decryptFailed);
+        requireNotBlocked(expectedTenantId);
+        DekRow row = findById(dekId).orElseThrow(LabException::decryptFailed);
         if (!row.tenantId().equals(expectedTenantId)) {
             throw LabException.decryptFailed();
         }
@@ -98,6 +101,47 @@ public class DekService {
         if (updated == 0) {
             throw new LabException(HttpStatus.CONFLICT, ReasonCode.DEK_EXHAUSTED);
         }
+    }
+
+    /**
+     * 캐시에 있는 키를 KMS 가 아직 풀어 주는지 주기적으로 확인한다. 회사가 자기 KMS 에서 앱 권한을 끊으면
+     * 요청은 캐시만 쓰느라 그 사실을 모르기 때문이다. 확인해도 유지 시간은 늘어나지 않는다.
+     *
+     * <p>KMS 가 거부하면 키를 지운다. 꺼져 있어 답이 없으면 그대로 두고 원래 유지 시간까지 쓴다.
+     */
+    @Scheduled(fixedDelayString = "${lab.dek-cache-check-interval}")
+    void recheckCachedKeys() {
+        for (DekCache.Key cached : cache.keys()) {
+            try {
+                requireNotBlocked(cached.tenantId());
+                DekRow row = findById(cached.dekId()).orElseThrow(LabException::decryptFailed);
+                Arrays.fill(kms.get(row.kmsId()).unwrap(row.kekName(), row.wrappedDek()), (byte) 0);
+            } catch (LabException e) {
+                if (!ReasonCode.KMS_UNAVAILABLE.equals(e.reasonCode())) {
+                    cache.remove(cached);
+                    log.warn("cached DEK removed: tenant={} dek_id={} reason={}", cached.tenantId(), cached.dekId(),
+                            e.reasonCode());
+                }
+            }
+        }
+    }
+
+    /** 긴급 차단 확인. 캐시하지 않으므로 모든 서버에서 다음 요청부터 막힌다. */
+    private void requireNotBlocked(String tenantId) {
+        boolean blocked = jdbc.sql("SELECT blocked_at IS NOT NULL FROM tenant WHERE tenant_id = :t")
+                .param("t", tenantId)
+                .query(Boolean.class)
+                .single();
+        if (blocked) {
+            throw new LabException(HttpStatus.FORBIDDEN, ReasonCode.TENANT_BLOCKED);
+        }
+    }
+
+    private Optional<DekRow> findById(UUID dekId) {
+        return jdbc.sql("SELECT * FROM dek WHERE dek_id = :id")
+                .param("id", dekId)
+                .query(DekRow.class)
+                .optional();
     }
 
     private Optional<DekRow> findActive(String tenantId) {

@@ -92,7 +92,7 @@ public class TransitClient implements Kms {
             return (Map<String, Object>) data;
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
-            if (status >= 500) { // 503 = sealed 포함
+            if (status >= 500 || status == 429) { // 503 = sealed 포함, 429 = 요청 한도 초과 (거부가 아니라 잠시 못 받는 상태)
                 throw LabException.kmsUnavailable();
             }
             if (status == 403) {

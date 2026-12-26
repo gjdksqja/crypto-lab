@@ -6,14 +6,15 @@ public final class ReasonCode {
     public static final String UNAUTHENTICATED = "UNAUTHENTICATED";     // 401 API 키 없음/불일치
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터
+    public static final String TENANT_BLOCKED = "TENANT_BLOCKED";       // 403 회사 긴급 차단 중
     public static final String RECORD_NOT_FOUND = "RECORD_NOT_FOUND";   // 404
     public static final String DOC_NO_CONFLICT = "DOC_NO_CONFLICT";     // 409 같은 회사에 같은 문서 번호가 있음
     public static final String DEK_EXHAUSTED = "DEK_EXHAUSTED";         // 409 DEK 암호화 상한 도달
     public static final String DECRYPT_FAILED = "DECRYPT_FAILED";       // 500 tag/AAD 불일치, 무결성 실패
     public static final String ENCRYPT_FAILED = "ENCRYPT_FAILED";       // 500
-    public static final String KMS_FORBIDDEN = "KMS_FORBIDDEN";         // 502 OpenBao가 권한 거부 (설정 오류)
+    public static final String KMS_FORBIDDEN = "KMS_FORBIDDEN";         // 502 OpenBao가 권한 거부 (권한 회수 또는 설정 오류)
     public static final String KMS_ERROR = "KMS_ERROR";                 // 502 OpenBao 4xx/응답 형식 오류
-    public static final String KMS_UNAVAILABLE = "KMS_UNAVAILABLE";     // 503 연결 불가, sealed, 5xx
+    public static final String KMS_UNAVAILABLE = "KMS_UNAVAILABLE";     // 503 연결 불가, sealed, 5xx, 요청 한도 초과
     public static final String KMS_NOT_CONFIGURED = "KMS_NOT_CONFIGURED"; // 503 앱 토큰 없음
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";       // 500
 
