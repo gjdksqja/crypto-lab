@@ -35,6 +35,8 @@ PG_SQL = ROOT / "infra" / "postgres"
 
 BAO_ADDR = "http://127.0.0.1:8200"
 APP_A = "http://127.0.0.1:8081"
+APP_B = "http://127.0.0.1:8082"
+APPS = {"app-a": APP_A, "app-b": APP_B}
 
 TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek"}
 USERS = {  # actor_id -> tenant_id (가상 사용자)
@@ -282,9 +284,20 @@ def migrate() -> None:
 
 
 def app() -> None:
-    compose("up", "-d", "--build", "app-a")
-    wait_for("App A 기동", lambda: http("GET", f"{APP_A}/api/health")[0] == 200, timeout=180)
-    log("App A 실행 중 (http://127.0.0.1:8081)")
+    compose("up", "-d", "--build", *APPS)
+    for name, base in APPS.items():
+        wait_app(name, base)
+        log(f"{name} 실행 중 ({base})")
+
+
+def wait_app(name: str, base: str) -> None:
+    wait_for(f"{name} 기동", lambda: http("GET", f"{base}/api/health")[0] == 200, timeout=180, interval=0.5)
+
+
+def restart_app(name: str) -> None:
+    """앱 재시작. 메모리에만 있는 키 캐시도 비워진다."""
+    compose("restart", name, capture=True)
+    wait_app(name, APPS[name])
 
 
 def users() -> None:
@@ -304,20 +317,21 @@ def users() -> None:
     log(f"사용자 {len(USERS)}명 등록 (DB에는 API 키 해시만, 키 원문은 crypto-lab-secrets/api-keys.json)")
 
 
-def create_record(actor: str, value: str, field: str = "contact", doc_no: str | None = None) -> tuple[int, dict]:
+def create_record(actor: str, value: str, field: str = "contact", doc_no: str | None = None,
+                  base: str = APP_A) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
-    return http("POST", f"{APP_A}/api/records", {"doc_no": doc_no, "field_name": field, "value": value},
+    return http("POST", f"{base}/api/records", {"doc_no": doc_no, "field_name": field, "value": value},
                 headers={"Authorization": f"Bearer {key}"})
 
 
-def read_record(actor: str, record_id: str) -> tuple[int, dict]:
+def read_record(actor: str, record_id: str, base: str = APP_A) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
-    return http("GET", f"{APP_A}/api/records/{record_id}", headers={"Authorization": f"Bearer {key}"})
+    return http("GET", f"{base}/api/records/{record_id}", headers={"Authorization": f"Bearer {key}"})
 
 
-def read_doc(actor: str, doc_no: str) -> tuple[int, dict]:
+def read_doc(actor: str, doc_no: str, base: str = APP_A) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
-    return http("GET", f"{APP_A}/api/records/by-doc-no/{doc_no}", headers={"Authorization": f"Bearer {key}"})
+    return http("GET", f"{base}/api/records/by-doc-no/{doc_no}", headers={"Authorization": f"Bearer {key}"})
 
 
 def read_from_tenant(actor: str, tenant: str, doc_no: str) -> tuple[int, dict]:

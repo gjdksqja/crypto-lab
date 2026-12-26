@@ -1,4 +1,4 @@
-# crypto-lab — 1회차 구성 (OpenBao + PostgreSQL + App A)
+# crypto-lab 구성 (OpenBao + PostgreSQL + App A, B)
 # 모든 포트는 127.0.0.1에만 바인딩한다. 비밀 값은 ../crypto-lab-secrets/ (저장소 밖)에서 읽는다.
 name: crypto-lab
 
@@ -34,7 +34,7 @@ services:
       timeout: 3s
       retries: 20
 
-  app-a:
+  app-a: &app
     build:
       context: ./app
       secrets:
@@ -46,7 +46,7 @@ services:
       - ../crypto-lab-secrets/app-db.env   # 앱 전용 DB 계정 (lab_app). 관리자 계정은 넘기지 않는다
       - path: ../crypto-lab-secrets/app.env # python scripts/lab.py setup-kms 가 생성 (앱 토큰)
         required: false
-    environment:
+    environment: &app-env
       LAB_INSTANCE_ID: app-a
       LAB_OPENBAO_ADDR: http://openbao:8200
       LAB_DB_URL: jdbc:postgresql://postgres:5432/cryptolab
@@ -55,6 +55,15 @@ services:
         condition: service_healthy
       openbao:
         condition: service_healthy
+
+  # 같은 이미지로 한 대 더. 키 캐시는 서버마다 따로 갖는다
+  app-b:
+    <<: *app
+    ports:
+      - "127.0.0.1:8082:8080"
+    environment:
+      <<: *app-env
+      LAB_INSTANCE_ID: app-b
 
 secrets:
   build_extra_ca:

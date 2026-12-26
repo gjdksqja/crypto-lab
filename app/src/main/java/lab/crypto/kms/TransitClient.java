@@ -1,12 +1,12 @@
 package lab.crypto.kms;
 
 import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import lab.crypto.LabProperties;
 import lab.crypto.crypto.AesGcm;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
@@ -31,8 +30,7 @@ import org.springframework.web.client.RestClientResponseException;
  *
  * 앱 토큰 정책(app-crypto)은 이 두 경로만 허용한다. 응답 본문·토큰은 로그에 남기지 않는다.
  */
-@Component
-public class TransitClient {
+public class TransitClient implements Kms {
 
     private static final Pattern VERSION = Pattern.compile("^[a-z]+:v(\\d+):");
     private static final Logger log = LoggerFactory.getLogger(TransitClient.class);
@@ -40,19 +38,19 @@ public class TransitClient {
     private final RestClient rest;
     private final boolean configured;
 
-    public TransitClient(LabProperties props) {
-        HttpClient http = HttpClient.newBuilder().connectTimeout(props.kmsConnectTimeout()).build();
+    public TransitClient(String addr, String token, Duration connectTimeout, Duration readTimeout) {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(props.kmsReadTimeout());
-        String token = props.openbaoToken() == null ? "" : props.openbaoToken();
-        this.configured = !token.isBlank();
+        factory.setReadTimeout(readTimeout);
+        this.configured = token != null && !token.isBlank();
         this.rest = RestClient.builder()
-                .baseUrl(props.openbaoAddr() + "/v1")
+                .baseUrl(addr + "/v1")
                 .requestFactory(factory)
-                .defaultHeader("X-Vault-Token", token)
+                .defaultHeader("X-Vault-Token", configured ? token : "")
                 .build();
     }
 
+    @Override
     public DataKey generateDataKey(String kekName) {
         Map<String, Object> data = post("/transit/datakey/plaintext/{kek}", kekName, Map.of());
         String wrapped = string(data, "ciphertext");
@@ -60,6 +58,7 @@ public class TransitClient {
         return new DataKey(key, wrapped, versionOf(wrapped));
     }
 
+    @Override
     public byte[] unwrap(String kekName, String wrappedDek) {
         Map<String, Object> data = post("/transit/decrypt/{kek}", kekName, Map.of("ciphertext", wrappedDek));
         return decodeKey(string(data, "plaintext"));
@@ -121,9 +120,5 @@ public class TransitClient {
             throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
         }
         return key;
-    }
-
-    /** 평문 DEK + wrapped DEK + wrap 에 쓰인 KEK 버전. key 는 사용 후 호출자가 0으로 지운다. */
-    public record DataKey(byte[] key, String wrapped, int kekVersion) {
     }
 }

@@ -25,13 +25,11 @@ def tamper_sql(sql: str) -> None:
     lab.psql(sql)
 
 
-def kms_ops_for(request_id: str) -> list[str] | None:
-    """App A 감사 로그에서 request_id 에 해당하는 이벤트의 kms_ops 를 찾는다."""
+def audit_for(**match) -> dict:
+    """App A 감사 로그에서 조건에 맞는 마지막 이벤트."""
     out = lab.compose("logs", "app-a", "--no-log-prefix", "--since", "5m", capture=True).stdout
-    for line in out.splitlines():
-        if request_id in line and line.startswith("{"):
-            return json.loads(line).get("kms_ops")
-    return None
+    events = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    return [e for e in events if all(e.get(k) == v for k, v in match.items())][-1]
 
 
 def wait_bao_responds() -> None:
@@ -96,11 +94,11 @@ def test_t1_03_cross_tenant_denied(evidence):
     rid = created["record_id"]
 
     status, body = lab.read_record("bob", rid)
-    ops = kms_ops_for(body.get("request_id", "")) if body.get("request_id") else None
+    ev = audit_for(request_id=body["request_id"])
     evidence.step("GET /api/records/{id} as tenant-b user", actor="bob", record_id=rid, status=status,
-                  reason_code=body.get("reason_code"), request_id=body.get("request_id"), audit_kms_ops=ops)
+                  reason_code=body.get("reason_code"), request_id=body.get("request_id"), audit_kms_ops=ev["kms_ops"], audit_dek_cache=ev["dek_cache"])
     assert status == 403 and body["reason_code"] == "FORBIDDEN_TENANT"
-    assert ops == [], "인가 실패 시 OpenBao 를 호출하지 않아야 한다"
+    assert ev["kms_ops"] == [] and ev["dek_cache"] is None, "인가 실패 시 OpenBao 도 캐시의 키도 쓰지 않아야 한다"
 
     status, body = lab.read_record("alice", rid)
     evidence.step("GET same record as owner", actor="alice", record_id=rid, status=status)
@@ -194,10 +192,12 @@ def test_t1_05_openbao_policy_boundary(evidence):
 
 # ---------------------------------------------------------------- T1-06 (환경 변경)
 
-@pytest.mark.scenario("T1-06", "OpenBao 중지·sealed 상태에서 fail-closed")
+@pytest.mark.scenario("T1-06", "키가 캐시에 없을 때 OpenBao 중지·sealed 상태에서 fail-closed")
 def test_t1_06_kms_down_fails_closed(evidence):
     _, created = lab.create_record("alice", "T1-06 KMS 장애 시험")
     rid = created["record_id"]
+    lab.restart_app("app-a")  # 캐시를 비운다. 캐시에 키가 있을 때의 동작은 K04 에서 확인한다
+    evidence.step("docker compose restart app-a (캐시 비움)")
     try:
         lab.compose("stop", "openbao", capture=True)
         s_read, b_read = lab.read_record("alice", rid)
@@ -239,6 +239,7 @@ def test_env_01_raft_persistence(evidence):
     wait_bao_responds()
     sealed_after_restart = lab.seal_status().get("sealed")
     lab.unseal()
+    lab.restart_app("app-a")  # 캐시로 읽으면 OpenBao 의 키가 살아 있는지 확인한 것이 아니다
 
     status_key, after = lab.http("GET", f"{BAO}/v1/transit/keys/tenant-a-kek", token=admin)
     s_read, _ = lab.read_record("amy", rid)
@@ -246,8 +247,9 @@ def test_env_01_raft_persistence(evidence):
                   latest_version=before["data"]["latest_version"])
     evidence.step("docker compose restart openbao", sealed_after_restart=sealed_after_restart)
     evidence.step("unseal → GET key", status=status_key, latest_version=after.get("data", {}).get("latest_version"))
-    evidence.step("GET record created before restart", record_id=rid, status=s_read)
+    ops = audit_for(target_id=rid, action="record.read")["kms_ops"]
+    evidence.step("GET record created before restart", record_id=rid, status=s_read, audit_kms_ops=ops)
 
     assert sealed_after_restart is True  # 자동 unseal 없음 → 재시작하면 sealed
     assert status_key == 200 and after["data"]["latest_version"] == before["data"]["latest_version"]
-    assert s_read == 200
+    assert s_read == 200 and len(ops) == 1

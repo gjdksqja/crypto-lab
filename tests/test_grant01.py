@@ -46,9 +46,10 @@ def test_grant01(evidence, docs):
         status, body = lab.read_from_tenant(actor, "tenant-b", doc)
         ev = audit_event(body["request_id"]) if status != 200 else None
         evidence.step(label, actor=actor, target_tenant="tenant-b", doc_no=doc, status=status,
-                      reason_code=body.get("reason_code"), audit_kms_ops=ev and ev["kms_ops"])
+                      reason_code=body.get("reason_code"), audit_kms_ops=ev and ev["kms_ops"], audit_dek_cache=ev and ev["dek_cache"])
         if status != 200:
-            assert ev["kms_ops"] == [] and ev["target_tenant_id"] == "tenant-b" and "value" not in body
+            assert ev["kms_ops"] == [] and ev["dek_cache"] is None
+            assert ev["target_tenant_id"] == "tenant-b" and "value" not in body
         return status, body.get("reason_code") if status != 200 else body["value"]
 
     assert read("허가 없음") == DENY

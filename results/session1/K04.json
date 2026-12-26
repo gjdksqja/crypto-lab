@@ -1,0 +1,71 @@
+{
+  "scenario_id": "K04",
+  "title": "키 캐시: 호출 수, 만료, 키 서버 중지",
+  "started_at": "2026-12-26T10:41:07.737895+00:00",
+  "steps": [
+    {
+      "step": "같은 문서 10번 조회",
+      "server": "k04-nocache",
+      "kms_calls": 10,
+      "cache_hits": 0,
+      "first": "miss"
+    },
+    {
+      "step": "같은 문서 10번 조회",
+      "server": "app-b",
+      "kms_calls": 1,
+      "cache_hits": 9,
+      "first": "miss"
+    },
+    {
+      "step": "짧은 유지 시간 서버를 1초마다 조회",
+      "ttl_seconds": 15,
+      "reads": 17,
+      "missed_at_seconds": [
+        0.0,
+        15.4
+      ]
+    },
+    {
+      "step": "키 서버 중지: 유지 시간 안 (짧은 서버)",
+      "status": 200,
+      "reason_code": null
+    },
+    {
+      "step": "키 서버 중지: 키가 캐시에 있음 (B)",
+      "status": 200,
+      "reason_code": null
+    },
+    {
+      "step": "키 서버 중지: 키가 캐시에 있음, 저장 (B)",
+      "status": 201,
+      "reason_code": null
+    },
+    {
+      "step": "키 서버 중지: 다른 회사 사용자 (B)",
+      "status": 403,
+      "reason_code": "FORBIDDEN_TENANT"
+    },
+    {
+      "step": "키 서버 중지: 캐시에 없는 회사 키 (B)",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE"
+    },
+    {
+      "step": "키 서버 중지: 캐시 없는 서버",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE"
+    },
+    {
+      "step": "키 서버 중지: 유지 시간 지남 (짧은 서버)",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE"
+    },
+    {
+      "step": "키 서버 중지: 복구 후 (짧은 서버)",
+      "status": 200,
+      "reason_code": null
+    }
+  ],
+  "finished_at": "2026-12-26T10:41:48.797449+00:00"
+}

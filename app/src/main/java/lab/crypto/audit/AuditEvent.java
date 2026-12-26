@@ -17,7 +17,7 @@ import org.slf4j.MDC;
 /**
  * 업무 감사 이벤트 1건. 4회차 공통 형식의 최소판:
  * event_id, timestamp(UTC), request_id, instance_id, actor_id, actor_type, tenant_id, action, target_id,
- * key_id/key_version, dek_id/dek_generation, kms_ops, result, reason_code.
+ * kms_id, key_id/key_version, dek_id/dek_generation, dek_cache, kms_ops, result, reason_code.
  *
  * <p>원문 값, 평문 DEK, 토큰, API 키는 절대 넣지 않는다.
  */
@@ -63,6 +63,7 @@ public class AuditEvent {
     }
 
     public AuditEvent dek(DekHandle dek) {
+        fields.put("kms_id", dek.kmsId());
         fields.put("key_id", dek.kekName());
         fields.put("key_version", dek.kekVersion());
         fields.put("dek_id", dek.dekId().toString());
@@ -70,7 +71,12 @@ public class AuditEvent {
         return this;
     }
 
-    /** 이번 요청에서 OpenBao 를 호출한 기록 (예: "unwrap:tenant-a-kek:v1"). 캐시 실험(2회차)의 비교 기준. */
+    /** 데이터 키를 캐시에서 찾았는지. 이 값이 없으면 키를 쓰는 단계까지 가지 않은 요청이다. */
+    public void dekCache(boolean hit) {
+        fields.put("dek_cache", hit ? "hit" : "miss");
+    }
+
+    /** 이번 요청에서 KMS 호출에 성공한 기록 (예: "unwrap:tenant-a-kek:v1"). 비어 있어도 캐시로 키를 썼을 수 있다. */
     public void kmsOp(String op, String kekName, int kekVersion) {
         kmsOps.add(op + ":" + kekName + ":v" + kekVersion);
     }
@@ -93,6 +99,7 @@ public class AuditEvent {
         }
         emitted = true;
         fields.putIfAbsent("result", "ERROR");
+        fields.putIfAbsent("dek_cache", null);
         fields.put("kms_ops", List.copyOf(kmsOps));
         sink.write(fields);
     }

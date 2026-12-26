@@ -7,9 +7,14 @@ CREATE TABLE IF NOT EXISTS tenant (
     kek_name    TEXT NOT NULL UNIQUE          -- OpenBao Transit 키 이름
 );
 
-INSERT INTO tenant (tenant_id, kek_name) VALUES
-    ('tenant-a', 'tenant-a-kek'),
-    ('tenant-b', 'tenant-b-kek')
+-- 새 데이터 키를 만들 KMS. 앱 설정 lab.kms.<kms_id> 와 같은 이름 (DESIGN.md 11절)
+ALTER TABLE tenant ADD COLUMN IF NOT EXISTS kms_id TEXT;
+UPDATE tenant SET kms_id = 'openbao-main' WHERE kms_id IS NULL;
+ALTER TABLE tenant ALTER COLUMN kms_id SET NOT NULL;
+
+INSERT INTO tenant (tenant_id, kms_id, kek_name) VALUES
+    ('tenant-a', 'openbao-main', 'tenant-a-kek'),
+    ('tenant-b', 'openbao-main', 'tenant-b-kek')
 ON CONFLICT (tenant_id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS app_user (
@@ -31,6 +36,11 @@ CREATE TABLE IF NOT EXISTS dek (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, generation)
 );
+
+-- 이 데이터 키를 잠근 KMS. 풀 때는 반드시 이 KMS 로 보낸다
+ALTER TABLE dek ADD COLUMN IF NOT EXISTS kms_id TEXT;
+UPDATE dek SET kms_id = 'openbao-main' WHERE kms_id IS NULL;
+ALTER TABLE dek ALTER COLUMN kms_id SET NOT NULL;
 
 -- 회사마다 ACTIVE DEK는 최대 1개
 CREATE UNIQUE INDEX IF NOT EXISTS dek_one_active_per_tenant ON dek (tenant_id) WHERE status = 'ACTIVE';

@@ -20,9 +20,9 @@ RUN_DIR = lab.RESULTS / "runs" / RUN_ID
 def environment_ready():
     if not lab.API_KEYS.exists():
         pytest.exit("API 키가 없습니다. 먼저 `python scripts/lab.py all` 을 실행하세요.", returncode=2)
-    status, _ = lab.http("GET", f"{lab.APP_A}/api/health")
-    if status != 200:
-        pytest.exit("App A 가 응답하지 않습니다. `python scripts/lab.py status` 로 확인하세요.", returncode=2)
+    for name, base in lab.APPS.items():
+        if lab.http("GET", f"{base}/api/health")[0] != 200:
+            pytest.exit(f"{name} 가 응답하지 않습니다. `python scripts/lab.py status` 로 확인하세요.", returncode=2)
 
 
 class Evidence:

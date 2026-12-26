@@ -44,7 +44,7 @@
 2. record 조회 → 없으면 404
 3. record.tenant_id ≠ actor.tenant_id → 403 FORBIDDEN_TENANT   ← OpenBao 호출 전에 거부
 4. dek 조회 → dek.tenant_id ≠ record.tenant_id 이면 DECRYPT_FAILED
-5. OpenBao unwrap → 평문 DEK                  (1회차: 캐시 없음, 매번 호출)
+5. OpenBao unwrap → 평문 DEK                  (이 서버의 캐시에 있으면 생략, 적재 후 1시간)
 6. AAD 다시 구성 → AES-GCM 복호화 → tag/AAD 불일치면 DECRYPT_FAILED
 7. 평문 DEK 0으로 지움, 감사 이벤트 1줄 출력
 ```
@@ -58,6 +58,7 @@
 | 컬럼 | 타입 | 예시 |
 |---|---|---|
 | tenant_id | TEXT PK | `tenant-a` |
+| kms_id | TEXT | `openbao-main` |
 | kek_name | TEXT UNIQUE | `tenant-a-kek` |
 
 ### `app_user` — 호출자 (인증용)
@@ -78,6 +79,7 @@
 | dek_id | UUID PK | `4c3003a8-a542-…` | AAD에 들어감 |
 | tenant_id | TEXT FK | `tenant-a` | |
 | generation | INT | `1` | **앱이 관리하는 DEK 세대.** DEK를 교체하면 2, 3… |
+| kms_id | TEXT | `openbao-main` | 어느 KMS가 감쌌나. 풀 때 이 KMS로 보낸다 |
 | kek_name | TEXT | `tenant-a-kek` | 어느 KEK로 감쌌나 |
 | kek_version | INT | `1` | **KEK 버전.** wrapped_dek의 `v1`과 같음 |
 | wrapped_dek | TEXT | `vault:v1:J/4MDdxrYgnC1GR…` (89자) | KEK로 감싼 DEK |
@@ -192,7 +194,7 @@ Content-Type: application/json
 | 500 | ENCRYPT_FAILED, INTERNAL_ERROR | |
 | 502 | KMS_FORBIDDEN, KMS_ERROR | OpenBao가 권한 거부/형식 오류 (설정 문제) |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
-| 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음 |
+| 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 
 ---
 
@@ -203,7 +205,7 @@ Content-Type: application/json
  "request_id":"db4c8b19-…","instance_id":"app-a",
  "actor_id":"alice","actor_type":"user","tenant_id":"tenant-a",
  "action":"record.read","target_id":"e2fce8ba-…",
- "key_id":"tenant-a-kek","key_version":1,"dek_id":"4c3003a8-…","dek_generation":1,
+ "dek_cache":"miss","kms_id":"openbao-main","key_id":"tenant-a-kek","key_version":1,"dek_id":"4c3003a8-…","dek_generation":1,
  "result":"ALLOW","reason_code":null,
  "kms_ops":["unwrap:tenant-a-kek:v1"]}
 ```
@@ -213,7 +215,8 @@ Content-Type: application/json
 | action | `record.create`, `record.read`, `auth.api_key` |
 | result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
 | target_tenant_id, grant_id | 다른 회사 자료를 요청한 경우의 대상 회사와 허용 근거. `tenant_id`는 요청한 사람의 회사 |
-| kms_ops | 이 요청에서 OpenBao를 호출한 기록. 다른 회사 접근 거부 시 `[]` (호출 안 함) |
+| dek_cache | `hit`(캐시의 키 사용), `miss`(KMS로 품), `null`(키를 쓰는 단계까지 가지 않음, 예: 권한 거부) |
+| kms_ops | 이 요청에서 성공한 KMS 호출. `[]`만으로는 키를 안 썼다고 볼 수 없다. `dek_cache`를 함께 본다 |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 
 원문, 평문 DEK, 토큰, API 키는 넣지 않는다. OpenBao 자체 감사 로그(Audit Device)는 아직 없다(4회차).
@@ -225,7 +228,7 @@ Content-Type: application/json
 | 파일 | 내용 | 누가 쓰나 |
 |---|---|---|
 | `postgres.env` | DB 관리자 계정 `lab` | compose (postgres), `lab.py`, 테스트 |
-| `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a) |
+| `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |

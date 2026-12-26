@@ -9,7 +9,7 @@
 ## 구성
 
 ```text
-pytest (호스트)  ──HTTP──▶  App A :8081  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
+pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
                                  └────────JDBC────────▶  PostgreSQL :5432
 ```
 
@@ -25,7 +25,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081  ──X-Vault-Token──�
 
 ```text
 C:\dev\crypto-lab
-├─ compose.yaml                     # 컨테이너 3개 정의 (openbao, postgres, app-a)
+├─ compose.yaml                     # 컨테이너 4개 정의 (openbao, postgres, app-a, app-b)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener)
 │  └─ policies/
@@ -38,7 +38,9 @@ C:\dev\crypto-lab
 │  └─ src/main/java/lab/crypto/
 │     ├─ crypto/AesGcm.java         # ★ AES-256-GCM (JCA), nonce 생성
 │     ├─ crypto/Aad.java            # ★ AAD 바이트열 구성 (길이 접두사)
+│     ├─ kms/Kms.java, KmsRegistry.java  # ★ KMS 인터페이스, DB에 적힌 KMS 고르기
 │     ├─ kms/TransitClient.java     # ★ OpenBao 호출: datakey 발급, unwrap
+│     ├─ dek/DekCache.java          # ★ 푼 데이터 키 캐시 (1시간, 서버마다 따로)
 │     ├─ dek/DekService.java        # ★ 회사별 DEK 세대: 생성, 조회, 암호화 건수 상한
 │     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
 │     ├─ record/RecordController.java  # API

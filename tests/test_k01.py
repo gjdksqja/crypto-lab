@@ -46,8 +46,7 @@ def test_k01_same_doc_no_in_two_tenants(evidence):
     evidence.step("POST 같은 회사에 같은 doc_no", status=s_dup, reason_code=dup.get("reason_code"))
     assert (s_dup, dup["reason_code"]) == (409, "DOC_NO_CONFLICT")
 
-    lab.compose("restart", "app-a", capture=True)
-    lab.wait_for("App A 재시작", lambda: lab.http("GET", f"{lab.APP_A}/api/health")[0] == 200, timeout=60, interval=0.5)
+    lab.restart_app("app-a")
     evidence.step("docker compose restart app-a")
 
     for actor, tenant, created in (("amy", "tenant-a", a), ("ben", "tenant-b", b)):
@@ -62,9 +61,9 @@ def test_k01_same_doc_no_in_two_tenants(evidence):
     s_miss, miss = lab.read_doc("bob", only_a)
     ev = audit_event(miss["request_id"])
     evidence.step("GET 회사 A 에만 있는 doc_no", actor="bob", doc_no=only_a, status=s_miss,
-                  reason_code=miss.get("reason_code"), audit_kms_ops=ev["kms_ops"], audit_result=ev["result"])
+                  reason_code=miss.get("reason_code"), audit_kms_ops=ev["kms_ops"], audit_dek_cache=ev["dek_cache"], audit_result=ev["result"])
     assert (s_miss, miss["reason_code"]) == (404, "RECORD_NOT_FOUND")
-    assert ev["kms_ops"] == [] and ev["result"] == "DENY"
+    assert ev["kms_ops"] == [] and ev["dek_cache"] is None and ev["result"] == "DENY"
 
     # 저장된 원문 0건. 먼저 이 검색 방법이 실제로 찾아내는지 확인한다 (doc_no 문자열, 암호문 16진수)
     dump = db_dump()

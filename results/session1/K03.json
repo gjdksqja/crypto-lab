@@ -1,7 +1,7 @@
 {
   "scenario_id": "K03",
   "title": "DB에서 한 항목만 변경하면 복호화 거부, 막힌 단계 확인",
-  "started_at": "2026-12-26T10:03:38.345207+00:00",
+  "started_at": "2026-12-26T10:39:44.064852+00:00",
   "steps": [
     {
       "step": "DB 한 항목 변경 후 조회",
@@ -9,9 +9,7 @@
       "actor": "alice",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [
-        "unwrap:tenant-a-kek:v1"
-      ],
+      "reached_dek": true,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -21,9 +19,7 @@
       "actor": "alice",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [
-        "unwrap:tenant-a-kek:v1"
-      ],
+      "reached_dek": true,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -33,9 +29,7 @@
       "actor": "alice",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [
-        "unwrap:tenant-a-kek:v1"
-      ],
+      "reached_dek": true,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -45,7 +39,7 @@
       "actor": "ben",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [],
+      "reached_dek": false,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -55,7 +49,7 @@
       "actor": "alice",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [],
+      "reached_dek": false,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -65,7 +59,7 @@
       "actor": "alice",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
-      "kms_ops": [],
+      "reached_dek": false,
       "response_has_value": false,
       "readable_after_restore": true
     },
@@ -75,5 +69,5 @@
       "same_content": true
     }
   ],
-  "finished_at": "2026-12-26T10:03:43.488183+00:00"
+  "finished_at": "2026-12-26T10:39:49.223145+00:00"
 }

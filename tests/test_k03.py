@@ -16,11 +16,12 @@ from conftest import RUN_ID
 COLUMNS = "tenant_id, doc_no, field_name, dek_id, fmt_ver, nonce, ct"
 
 
-def kms_ops(request_id: str) -> list[str]:
+def reached_key(request_id: str) -> bool:
+    """데이터 키를 쓰는 단계까지 갔는지. 캐시 적중이면 kms_ops 는 비어 있으므로 dek_cache 로 판단한다."""
     out = lab.compose("logs", "app-a", "--no-log-prefix", "--since", "2m", capture=True).stdout
     for line in out.splitlines():
         if request_id in line and line.startswith("{"):
-            return json.loads(line)["kms_ops"]
+            return json.loads(line)["dek_cache"] is not None
     raise AssertionError("감사 이벤트를 찾지 못함")
 
 
@@ -37,32 +38,32 @@ def test_k03_one_item_changed(evidence):
     backup = f"k03_{RUN_ID.lower()}"
     lab.psql(f"CREATE TABLE {backup} AS SELECT record_id, {COLUMNS} FROM record WHERE record_id = '{rid}';")
 
-    unwrap, before_unwrap = ["unwrap:tenant-a-kek:v1"], []
-    cases = [  # (바꾼 것, SET 절, 조회자, 조회할 번호, 기대 kms_ops)
-        ("field_name", "field_name = 'memo'", "alice", doc, unwrap),
-        ("record_id", f"record_id = '{new_rid}'", "alice", doc, unwrap),
+    at_aad, before_key = True, False
+    cases = [  # (바꾼 것, SET 절, 조회자, 조회할 번호, 데이터 키까지 갔는지)
+        ("field_name", "field_name = 'memo'", "alice", doc, at_aad),
+        ("record_id", f"record_id = '{new_rid}'", "alice", doc, at_aad),
         ("nonce+ct (같은 회사 다른 문서에서 복사)",
-         f"(nonce, ct) = (SELECT nonce, ct FROM record WHERE record_id = '{source['record_id']}')", "alice", doc, unwrap),
-        ("tenant_id", "tenant_id = 'tenant-b'", "ben", doc, before_unwrap),
-        ("dek_id (회사 B 의 DEK)", f"dek_id = '{foreign['dek_id']}'", "alice", doc, before_unwrap),
-        ("fmt_ver", "fmt_ver = 2", "alice", doc, before_unwrap),
+         f"(nonce, ct) = (SELECT nonce, ct FROM record WHERE record_id = '{source['record_id']}')", "alice", doc, at_aad),
+        ("tenant_id", "tenant_id = 'tenant-b'", "ben", doc, before_key),
+        ("dek_id (회사 B 의 DEK)", f"dek_id = '{foreign['dek_id']}'", "alice", doc, before_key),
+        ("fmt_ver", "fmt_ver = 2", "alice", doc, before_key),
     ]
     results = []
     try:
-        for item, change, actor, no, expected_ops in cases:
+        for item, change, actor, no, expected_reach in cases:
             lab.psql(f"UPDATE record SET {change} WHERE record_id = '{rid}';")
             status, body = lab.read_doc(actor, no)
-            ops = kms_ops(body["request_id"]) if "request_id" in body else None
+            reach = reached_key(body["request_id"]) if "request_id" in body else None
             lab.psql(f"UPDATE record r SET record_id = b.record_id, ({COLUMNS}) = "
                      f"(b.tenant_id, b.doc_no, b.field_name, b.dek_id, b.fmt_ver, b.nonce, b.ct) "
                      f"FROM {backup} b WHERE r.record_id IN ('{rid}', '{new_rid}');")
             s_back, b_back = lab.read_doc("alice", doc)
             restored = s_back == 200 and b_back["value"] == text
             evidence.step("DB 한 항목 변경 후 조회", changed=item, actor=actor, status=status,
-                          reason_code=body.get("reason_code"), kms_ops=ops, response_has_value="value" in body,
+                          reason_code=body.get("reason_code"), reached_dek=reach, response_has_value="value" in body,
                           readable_after_restore=restored)
-            results.append((item, status, body.get("reason_code"), ops, "value" in body, restored,
-                            (500, "DECRYPT_FAILED", expected_ops, False, True)))
+            results.append((item, status, body.get("reason_code"), reach, "value" in body, restored,
+                            (500, "DECRYPT_FAILED", expected_reach, False, True)))
 
         lab.psql(f"UPDATE record SET doc_no = '{moved}' WHERE record_id = '{rid}';")
         s_moved, b_moved = lab.read_doc("alice", moved)
