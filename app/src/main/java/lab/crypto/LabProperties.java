@@ -10,6 +10,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record LabProperties(
         String instanceId,
         Map<String, KmsProps> kms,
+        String newKeyKms,
         long dekMaxEncryptions,
         Duration dekCacheTtl,
         int dekCacheMaxEntries,

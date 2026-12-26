@@ -58,7 +58,6 @@
 | 컬럼 | 타입 | 예시 |
 |---|---|---|
 | tenant_id | TEXT PK | `tenant-a` |
-| kms_id | TEXT | `openbao-main` |
 | blocked_at, blocked_reason | TIMESTAMPTZ, TEXT | 평소 NULL. 값이 있으면 긴급 차단 중 |
 | kek_name | TEXT UNIQUE | `tenant-a-kek` |
 

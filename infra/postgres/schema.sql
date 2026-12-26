@@ -7,20 +7,18 @@ CREATE TABLE IF NOT EXISTS tenant (
     kek_name    TEXT NOT NULL UNIQUE          -- OpenBao Transit 키 이름
 );
 
--- 새 데이터 키를 만들 KMS. 앱 설정 lab.kms.<kms_id> 와 같은 이름 (DESIGN.md 11절)
-ALTER TABLE tenant ADD COLUMN IF NOT EXISTS kms_id TEXT;
-UPDATE tenant SET kms_id = 'openbao-main' WHERE kms_id IS NULL;
-ALTER TABLE tenant ALTER COLUMN kms_id SET NOT NULL;
+-- 회사마다 KMS 를 고르던 칸은 없앴다. 새 데이터 키의 KMS 는 앱 설정 lab.new-key-kms 하나로 정한다 (DESIGN.md 11.2절)
+ALTER TABLE tenant DROP COLUMN IF EXISTS kms_id;
 
 -- 회사 긴급 차단. 값이 있으면 이 회사 자료의 조회와 저장을 모두 거부한다. 앱 계정은 바꿀 수 없다
 ALTER TABLE tenant ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ;
 ALTER TABLE tenant ADD COLUMN IF NOT EXISTS blocked_reason TEXT
     CONSTRAINT tenant_block_reason CHECK ((blocked_at IS NULL) = (blocked_reason IS NULL));
 
-INSERT INTO tenant (tenant_id, kms_id, kek_name) VALUES
-    ('tenant-a', 'openbao-main', 'tenant-a-kek'),
-    ('tenant-b', 'openbao-main', 'tenant-b-kek'),
-    ('tenant-c', 'openbao-main', 'tenant-c-kek')     -- 키 교체 시험용
+INSERT INTO tenant (tenant_id, kek_name) VALUES
+    ('tenant-a', 'tenant-a-kek'),
+    ('tenant-b', 'tenant-b-kek'),
+    ('tenant-c', 'tenant-c-kek')     -- 키 교체 시험용
 ON CONFLICT (tenant_id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS app_user (
@@ -43,7 +41,7 @@ CREATE TABLE IF NOT EXISTS dek (
     UNIQUE (tenant_id, generation)
 );
 
--- 이 데이터 키를 잠근 KMS. 풀 때는 반드시 이 KMS 로 보낸다
+-- 이 데이터 키를 잠근 KMS (앱 설정 lab.kms.<kms_id> 와 같은 이름). 풀 때는 반드시 이 KMS 로 보낸다
 ALTER TABLE dek ADD COLUMN IF NOT EXISTS kms_id TEXT;
 UPDATE dek SET kms_id = 'openbao-main' WHERE kms_id IS NULL;
 ALTER TABLE dek ALTER COLUMN kms_id SET NOT NULL;

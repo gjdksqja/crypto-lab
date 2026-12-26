@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
  * 회사별 DEK 세대 관리 (DESIGN.md D1, 결정: B).
  *
  * <ul>
- *   <li>회사마다 ACTIVE DEK 1개. 없으면 회사에 지정된 KMS 에서 새로 발급받아 wrapped 형태로 DB에 저장한다.</li>
+ *   <li>회사마다 ACTIVE DEK 1개. 없으면 KMS 에서 새로 발급받아 wrapped 형태로 DB에 저장한다.</li>
  *   <li>DEK 행은 매 요청 DB 에서 읽는다. 캐시하는 것은 KMS 가 풀어 준 결과뿐이다 ({@link DekCache}).</li>
  *   <li>풀 때는 그 DEK 를 잠근 KMS(dek.kms_id)로 보낸다.</li>
  *   <li>평문 DEK 는 DB·로그에 남기지 않는다. 사용 후 호출자가 {@link DekHandle#destroy()} 로 0으로 지운다.</li>
@@ -49,10 +49,6 @@ public class DekService {
     /** DB 의 dek 행 (wrapped DEK 만 있다). */
     record DekRow(UUID dekId, String tenantId, int generation, String kmsId, String kekName, int kekVersion,
             String wrappedDek, String status, long encryptCount) {
-    }
-
-    /** 회사가 새 DEK 를 만들 때 쓸 KMS 와 그 안의 KEK. */
-    record TenantKms(String kmsId, String kekName) {
     }
 
     /** 이번 요청에서 쓸 DEK. key 는 평문 — 요청이 끝나면 destroy(). */
@@ -109,7 +105,7 @@ public class DekService {
     }
 
     /**
-     * 캐시에 있는 키를 KMS 가 아직 풀어 주는지 주기적으로 확인한다. 회사가 자기 KMS 에서 앱 권한을 끊으면
+     * 캐시에 있는 키를 KMS 가 아직 풀어 주는지 주기적으로 확인한다. KMS 에서 앱 권한을 끊으면
      * 요청은 캐시만 쓰느라 그 사실을 모르기 때문이다. 확인해도 유지 시간은 늘어나지 않는다.
      *
      * <p>KMS 가 거부하면 키를 지운다. 꺼져 있어 답이 없으면 그대로 두고 원래 유지 시간까지 쓴다.
@@ -157,13 +153,13 @@ public class DekService {
     }
 
     private Optional<DekHandle> createActive(String tenantId, AuditEvent ev) {
-        TenantKms target = jdbc.sql("SELECT kms_id, kek_name FROM tenant WHERE tenant_id = :t")
+        String kekName = jdbc.sql("SELECT kek_name FROM tenant WHERE tenant_id = :t")
                 .param("t", tenantId)
-                .query(TenantKms.class)
+                .query(String.class)
                 .single();
-        String kekName = target.kekName();
+        String kmsId = kms.newKeyKmsId();
         ev.dekCache(false);
-        DataKey dk = kms.get(target.kmsId()).generateDataKey(kekName);
+        DataKey dk = kms.get(kmsId).generateDataKey(kekName);
         ev.kmsOp("datakey", kekName, dk.kekVersion());
         UUID dekId = UUID.randomUUID();
         try {
@@ -178,13 +174,13 @@ public class DekService {
                     .param("id", dekId)
                     .param("t", tenantId)
                     .param("g", generation)
-                    .param("kms", target.kmsId())
+                    .param("kms", kmsId)
                     .param("kek", kekName)
                     .param("kv", dk.kekVersion())
                     .param("w", dk.wrapped())
                     .update();
             cache.put(new DekCache.Key(tenantId, dekId, generation), dk.key());
-            return Optional.of(new DekHandle(dekId, generation, target.kmsId(), kekName, dk.kekVersion(), dk.key()));
+            return Optional.of(new DekHandle(dekId, generation, kmsId, kekName, dk.kekVersion(), dk.key()));
         } catch (DuplicateKeyException e) {
             Arrays.fill(dk.key(), (byte) 0);
             return Optional.empty();

@@ -33,17 +33,22 @@ class KmsRegistryTest {
 
     @Test
     void eachKeyGoesToItsOwnKms() {
-        KmsRegistry registry = new KmsRegistry(Map.of("old", fake(1), "new", fake(2)));
+        KmsRegistry registry = new KmsRegistry(Map.of("old", fake(1), "new", fake(2)), "new");
         assertArrayEquals(new byte[] {1}, registry.get("old").unwrap("kek", "w"));
         assertArrayEquals(new byte[] {2}, registry.get("new").unwrap("kek", "w"));
-        assertEquals("w2", registry.get("new").generateDataKey("kek").wrapped());
+        assertEquals("w2", registry.get(registry.newKeyKmsId()).generateDataKey("kek").wrapped());
     }
 
     @Test
     void unknownKmsIsRejectedWithoutFallback() {
-        KmsRegistry registry = new KmsRegistry(Map.of("old", fake(1)));
+        KmsRegistry registry = new KmsRegistry(Map.of("old", fake(1)), "old");
         LabException e = assertThrows(LabException.class, () -> registry.get("missing"));
         assertEquals(ReasonCode.KMS_NOT_CONFIGURED, e.reasonCode());
+    }
+
+    @Test
+    void unregisteredNewKeyKmsStopsStartup() {
+        assertThrows(IllegalStateException.class, () -> new KmsRegistry(Map.of("old", fake(1)), "missing"));
     }
 
     @Test
@@ -58,6 +63,6 @@ class KmsRegistryTest {
 
     private static LabProperties props(String type) {
         return new LabProperties("t", Map.of("x", new LabProperties.KmsProps(type, "http://localhost", "secret-marker")),
-                1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), 1);
+                "x", 1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), 1);
     }
 }
