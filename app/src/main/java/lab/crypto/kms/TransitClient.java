@@ -1,0 +1,129 @@
+package lab.crypto.kms;
+
+import java.net.http.HttpClient;
+import java.util.Base64;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import lab.crypto.LabProperties;
+import lab.crypto.crypto.AesGcm;
+import lab.crypto.web.LabException;
+import lab.crypto.web.ReasonCode;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+/**
+ * OpenBao Transit 호출. 이 연결에서 앱은 "클라이언트"이고, 인증·인가는 OpenBao 가 집행한다.
+ *
+ * <ul>
+ *   <li>DEK 발급: POST /v1/transit/datakey/plaintext/:kek → 평문 DEK(base64) + wrapped DEK("vault:vN:...")</li>
+ *   <li>DEK 풀기: POST /v1/transit/decrypt/:kek  {ciphertext: wrapped} → 평문 DEK(base64)</li>
+ * </ul>
+ *
+ * 앱 토큰 정책(app-crypto)은 이 두 경로만 허용한다. 응답 본문·토큰은 로그에 남기지 않는다.
+ */
+@Component
+public class TransitClient {
+
+    private static final Pattern VERSION = Pattern.compile("^[a-z]+:v(\\d+):");
+    private static final Logger log = LoggerFactory.getLogger(TransitClient.class);
+
+    private final RestClient rest;
+    private final boolean configured;
+
+    public TransitClient(LabProperties props) {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(props.kmsConnectTimeout()).build();
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
+        factory.setReadTimeout(props.kmsReadTimeout());
+        String token = props.openbaoToken() == null ? "" : props.openbaoToken();
+        this.configured = !token.isBlank();
+        this.rest = RestClient.builder()
+                .baseUrl(props.openbaoAddr() + "/v1")
+                .requestFactory(factory)
+                .defaultHeader("X-Vault-Token", token)
+                .build();
+    }
+
+    public DataKey generateDataKey(String kekName) {
+        Map<String, Object> data = post("/transit/datakey/plaintext/{kek}", kekName, Map.of());
+        String wrapped = string(data, "ciphertext");
+        byte[] key = decodeKey(string(data, "plaintext"));
+        return new DataKey(key, wrapped, versionOf(wrapped));
+    }
+
+    public byte[] unwrap(String kekName, String wrappedDek) {
+        Map<String, Object> data = post("/transit/decrypt/{kek}", kekName, Map.of("ciphertext", wrappedDek));
+        return decodeKey(string(data, "plaintext"));
+    }
+
+    /** "vault:v3:..." → 3. wrapped DEK 가 어느 KEK 버전으로 감싸졌는지 나타낸다. */
+    public static int versionOf(String wrapped) {
+        Matcher m = VERSION.matcher(wrapped);
+        if (!m.find()) {
+            throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+        }
+        return Integer.parseInt(m.group(1));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> post(String uri, String kekName, Map<String, Object> body) {
+        if (!configured) {
+            throw new LabException(HttpStatus.SERVICE_UNAVAILABLE, ReasonCode.KMS_NOT_CONFIGURED);
+        }
+        try {
+            Map<String, Object> resp = rest.post()
+                    .uri(uri, kekName)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(Map.class);
+            Object data = resp == null ? null : resp.get("data");
+            if (!(data instanceof Map)) {
+                throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+            }
+            return (Map<String, Object>) data;
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            if (status >= 500) { // 503 = sealed 포함
+                throw LabException.kmsUnavailable();
+            }
+            if (status == 403) {
+                throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_FORBIDDEN);
+            }
+            throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+        } catch (ResourceAccessException e) { // 연결 거부, 타임아웃
+            // 원인 예외의 종류와 메시지만 남긴다 (메시지는 "Connection refused" 같은 I/O 오류, 토큰·본문 없음)
+            Throwable root = e.getMostSpecificCause();
+            log.warn("KMS I/O failure on {}: {}: {}", uri, root.getClass().getName(), root.getMessage());
+            throw LabException.kmsUnavailable();
+        }
+    }
+
+    private static String string(Map<String, Object> data, String field) {
+        if (data.get(field) instanceof String s && !s.isEmpty()) {
+            return s;
+        }
+        throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+    }
+
+    private static byte[] decodeKey(String base64) {
+        byte[] key = Base64.getDecoder().decode(base64);
+        if (key.length != AesGcm.KEY_BYTES) {
+            throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+        }
+        return key;
+    }
+
+    /** 평문 DEK + wrapped DEK + wrap 에 쓰인 KEK 버전. key 는 사용 후 호출자가 0으로 지운다. */
+    public record DataKey(byte[] key, String wrapped, int kekVersion) {
+    }
+}

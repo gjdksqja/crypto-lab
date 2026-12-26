@@ -1,0 +1,352 @@
+"""crypto-lab 운영 스크립트 (표준 라이브러리만 사용).
+
+사용법 (프로젝트 루트에서):
+    python scripts/lab.py all          # 처음부터 끝까지: bootstrap → up → init → setup-kms → app → users → seed
+    python scripts/lab.py status       # 컨테이너·OpenBao·키 버전 상태
+    python scripts/lab.py unseal       # OpenBao 컨테이너 재시작 후 unseal
+    python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | app | users | seed
+
+원칙:
+- 토큰, unseal 키, API 키는 crypto-lab-secrets/ 에만 저장하고 화면에 출력하지 않는다.
+- results/ 에는 비민감 정보(경로, 응답 코드, 식별자)만 남긴다.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SECRETS = ROOT.parent / "crypto-lab-secrets"  # 저장소 밖 (V2.1 규칙)
+RESULTS = ROOT / "results" / "session1"
+POLICIES = ROOT / "infra" / "openbao" / "policies"
+
+BAO_ADDR = "http://127.0.0.1:8200"
+APP_A = "http://127.0.0.1:8081"
+
+TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek"}
+USERS = {  # actor_id -> tenant_id (가상 사용자)
+    "alice": "tenant-a",
+    "amy": "tenant-a",
+    "bob": "tenant-b",
+    "ben": "tenant-b",
+}
+
+INIT_FILE = SECRETS / "openbao-init.json"
+ADMIN_FILE = SECRETS / "kms-admin-token.json"
+APP_ENV = SECRETS / "app.env"
+PG_ENV = SECRETS / "postgres.env"
+API_KEYS = SECRETS / "api-keys.json"
+
+
+# ---------------------------------------------------------------- helpers
+
+def log(msg: str) -> None:
+    print(f"[lab] {msg}", flush=True)
+
+
+def http(method: str, url: str, body: dict | None = None, token: str | None = None,
+         headers: dict | None = None, timeout: float = 10) -> tuple[int, dict]:
+    """JSON HTTP 호출. (status, json_body) 반환. 연결 실패는 status 0."""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("X-Vault-Token", token)
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            return resp.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, (json.loads(raw) if raw else {})
+        except json.JSONDecodeError:
+            return e.code, {"raw": raw.decode(errors="replace")[:200]}
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        return 0, {}
+
+
+def compose(*args: str, check: bool = True, capture: bool = False, stdin: str | None = None):
+    cmd = ["docker", "compose", *args]
+    return subprocess.run(cmd, cwd=ROOT, check=check, text=True, input=stdin,
+                          capture_output=capture, encoding="utf-8")
+
+
+def psql(sql: str) -> str:
+    """postgres 컨테이너 안에서 SQL 실행 (tuples-only, unaligned)."""
+    env = read_env(PG_ENV)
+    out = compose("exec", "-T", "postgres", "psql", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
+                  "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-F", "|", stdin=sql, capture=True)
+    return out.stdout.strip()
+
+
+def read_env(path: Path) -> dict:
+    result = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            result[k] = v
+    return result
+
+
+def write_secret(path: Path, content: str) -> None:
+    SECRETS.mkdir(exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def root_token() -> str:
+    return json.loads(INIT_FILE.read_text(encoding="utf-8"))["root_token"]
+
+
+def admin_token() -> str:
+    return json.loads(ADMIN_FILE.read_text(encoding="utf-8"))["token"]
+
+
+def app_token() -> str:
+    return read_env(APP_ENV)["LAB_OPENBAO_TOKEN"]
+
+
+def api_keys() -> dict:
+    return json.loads(API_KEYS.read_text(encoding="utf-8"))
+
+
+def wait_for(desc: str, fn, timeout: float = 120, interval: float = 2) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if fn():
+            return
+        time.sleep(interval)
+    raise SystemExit(f"[lab] 시간 초과: {desc}")
+
+
+def seed_value(tenant: str, i: int) -> str:
+    """가상 레코드 값 — 결정적으로 다시 만들 수 있으므로 원문을 따로 저장할 필요가 없다."""
+    n = int(hashlib.sha256(f"{tenant}:{i}".encode()).hexdigest()[:8], 16) % 10000
+    return f"{tenant} 가상고객 {i:04d} / 010-0000-{n:04d}"
+
+
+# ---------------------------------------------------------------- steps
+
+def bootstrap() -> None:
+    SECRETS.mkdir(exist_ok=True)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    if not PG_ENV.exists():
+        write_secret(PG_ENV, "\n".join([
+            "POSTGRES_USER=lab",
+            f"POSTGRES_PASSWORD={secrets.token_urlsafe(24)}",
+            "POSTGRES_DB=cryptolab",
+            "",
+        ]))
+        log("postgres.env 생성 (crypto-lab-secrets/)")
+    else:
+        log("postgres.env 이미 있음")
+
+
+def up() -> None:
+    compose("up", "-d", "--wait", "openbao", "postgres")
+    log("openbao, postgres 실행 중")
+
+
+def seal_status() -> dict:
+    _, body = http("GET", f"{BAO_ADDR}/v1/sys/seal-status")
+    return body
+
+
+def unseal() -> None:
+    wait_for("OpenBao 응답", lambda: http("GET", f"{BAO_ADDR}/v1/sys/seal-status")[0] == 200)
+    st = seal_status()
+    if not st.get("initialized"):
+        raise SystemExit("[lab] OpenBao가 초기화되지 않았습니다. 먼저 init 을 실행하세요.")
+    if not st.get("sealed"):
+        log("이미 unsealed")
+        return
+    keys = json.loads(INIT_FILE.read_text(encoding="utf-8"))["keys_base64"]
+    for k in keys:
+        status, body = http("PUT", f"{BAO_ADDR}/v1/sys/unseal", {"key": k})
+        if status != 200:
+            raise SystemExit(f"[lab] unseal 실패: HTTP {status}")
+        if not body.get("sealed"):
+            break
+    wait_for("active 상태", lambda: http("GET", f"{BAO_ADDR}/v1/sys/health")[0] == 200, timeout=60)
+    log("unsealed (active)")
+
+
+def init() -> None:
+    wait_for("OpenBao 응답", lambda: http("GET", f"{BAO_ADDR}/v1/sys/init")[0] == 200)
+    _, body = http("GET", f"{BAO_ADDR}/v1/sys/init")
+    if body.get("initialized"):
+        log("이미 초기화됨")
+    else:
+        if INIT_FILE.exists():
+            raise SystemExit("[lab] init 파일이 남아 있는데 OpenBao는 미초기화 상태입니다. 볼륨이 지워졌는지 확인하세요.")
+        # 실습 단순화: unseal 키 1개 (DESIGN.md 6절)
+        status, body = http("PUT", f"{BAO_ADDR}/v1/sys/init", {"secret_shares": 1, "secret_threshold": 1})
+        if status != 200:
+            raise SystemExit(f"[lab] init 실패: HTTP {status}")
+        write_secret(INIT_FILE, json.dumps(body, indent=2))
+        log("초기화 완료 → crypto-lab-secrets/openbao-init.json (unseal 키, root 토큰)")
+    unseal()
+
+
+def setup_kms() -> None:
+    root = root_token()
+
+    # 1) Transit 엔진 활성화
+    _, mounts = http("GET", f"{BAO_ADDR}/v1/sys/mounts", token=root)
+    if "transit/" not in mounts.get("data", mounts):
+        status, _ = http("POST", f"{BAO_ADDR}/v1/sys/mounts/transit", {"type": "transit"}, token=root)
+        log(f"transit 활성화: HTTP {status}")
+    else:
+        log("transit 이미 활성화")
+
+    # 2) 정책 등록
+    for name in ("app-crypto", "kms-admin"):
+        policy = (POLICIES / f"{name}.hcl").read_text(encoding="utf-8")
+        status, _ = http("PUT", f"{BAO_ADDR}/v1/sys/policies/acl/{name}", {"policy": policy}, token=root)
+        log(f"정책 {name}: HTTP {status}")
+
+    # 3) 관리자 토큰, 앱 토큰 (root 토큰은 앱에 주지 않는다)
+    def token_ok(tok: str) -> bool:
+        return http("GET", f"{BAO_ADDR}/v1/auth/token/lookup-self", token=tok)[0] == 200
+
+    if not (ADMIN_FILE.exists() and token_ok(admin_token())):
+        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
+                            {"policies": ["kms-admin"], "ttl": "720h", "no_parent": True,
+                             "display_name": "kms-admin", "meta": {"purpose": "crypto-lab key management"}},
+                            token=root)
+        write_secret(ADMIN_FILE, json.dumps({"token": body["auth"]["client_token"],
+                                             "accessor": body["auth"]["accessor"]}, indent=2))
+        log(f"관리자 토큰 발급: HTTP {status}")
+    else:
+        log("관리자 토큰 유효")
+
+    if not (APP_ENV.exists() and token_ok(app_token())):
+        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
+                            {"policies": ["app-crypto"], "ttl": "720h", "no_parent": True,
+                             "display_name": "app-crypto", "meta": {"purpose": "crypto-lab app"}},
+                            token=root)
+        write_secret(APP_ENV, f"LAB_OPENBAO_TOKEN={body['auth']['client_token']}\n")
+        log(f"앱 토큰 발급: HTTP {status} → crypto-lab-secrets/app.env")
+    else:
+        log("앱 토큰 유효")
+
+    # 4) 회사별 KEK 생성 — 관리자 토큰으로 (export/평문 백업 불가, 삭제 불가)
+    admin = admin_token()
+    for tenant, kek in TENANTS.items():
+        status, _ = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin)
+        if status == 200:
+            log(f"KEK {kek} 이미 있음")
+            continue
+        status, _ = http("POST", f"{BAO_ADDR}/v1/transit/keys/{kek}",
+                         {"type": "aes256-gcm96", "exportable": False, "allow_plaintext_backup": False},
+                         token=admin)
+        log(f"KEK {kek} 생성: HTTP {status}")
+
+
+def app() -> None:
+    compose("up", "-d", "--build", "app-a")
+    wait_for("App A 기동", lambda: http("GET", f"{APP_A}/api/health")[0] == 200, timeout=180)
+    log("App A 실행 중 (http://127.0.0.1:8081)")
+
+
+def users() -> None:
+    keys = api_keys() if API_KEYS.exists() else {}
+    stmts = []
+    for actor, tenant in USERS.items():
+        if actor not in keys:
+            keys[actor] = {"tenant_id": tenant, "api_key": secrets.token_urlsafe(32)}
+        digest = hashlib.sha256(keys[actor]["api_key"].encode()).hexdigest()
+        stmts.append(
+            "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256) "
+            f"VALUES ('{actor}', '{tenant}', '{digest}') "
+            "ON CONFLICT (actor_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, api_key_sha256 = EXCLUDED.api_key_sha256;"
+        )
+    psql("\n".join(stmts))
+    write_secret(API_KEYS, json.dumps(keys, indent=2))
+    log(f"사용자 {len(USERS)}명 등록 (DB에는 API 키 해시만, 키 원문은 crypto-lab-secrets/api-keys.json)")
+
+
+def create_record(actor: str, value: str, field: str = "contact") -> tuple[int, dict]:
+    key = api_keys()[actor]["api_key"]
+    return http("POST", f"{APP_A}/api/records", {"field_name": field, "value": value},
+                headers={"Authorization": f"Bearer {key}"})
+
+
+def read_record(actor: str, record_id: str) -> tuple[int, dict]:
+    key = api_keys()[actor]["api_key"]
+    return http("GET", f"{APP_A}/api/records/{record_id}", headers={"Authorization": f"Bearer {key}"})
+
+
+def seed(per_tenant: int = 100) -> None:
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    writers = {"tenant-a": "alice", "tenant-b": "bob"}
+    manifest = []
+    for tenant, actor in writers.items():
+        for i in range(per_tenant):
+            status, body = create_record(actor, seed_value(tenant, i))
+            if status != 201:
+                raise SystemExit(f"[lab] 시드 실패 {tenant}#{i}: HTTP {status} {body.get('reason_code')}")
+            manifest.append({"record_id": body["record_id"], "tenant_id": tenant, "seed_index": i,
+                             "dek_id": body["dek_id"], "kek_version": body["kek_version"]})
+    (RESULTS / "seed-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    log(f"레코드 {len(manifest)}건 생성 → results/session1/seed-manifest.json (원문 없음)")
+
+
+def status() -> None:
+    compose("ps")
+    st = seal_status()
+    log(f"OpenBao initialized={st.get('initialized')} sealed={st.get('sealed')} version={st.get('version')}")
+    if ADMIN_FILE.exists() and st.get("sealed") is False:
+        for kek in TENANTS.values():
+            code, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin_token())
+            d = body.get("data", {})
+            log(f"  {kek}: HTTP {code} latest_version={d.get('latest_version')} "
+                f"min_decryption_version={d.get('min_decryption_version')} exportable={d.get('exportable')}")
+
+
+def all_steps() -> None:
+    bootstrap()
+    up()
+    init()
+    setup_kms()
+    app()
+    users()
+    existing = psql("SELECT count(*) FROM record;")
+    if existing == "0":
+        seed()
+    else:
+        log(f"레코드 {existing}건이 이미 있어 시드를 건너뜀")
+    status()
+
+
+STEPS = {
+    "bootstrap": bootstrap, "up": up, "init": init, "unseal": unseal, "setup-kms": setup_kms,
+    "app": app, "users": users, "seed": seed, "status": status, "all": all_steps,
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="crypto-lab 운영 스크립트")
+    parser.add_argument("step", choices=STEPS.keys())
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    STEPS[args.step]()
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    main()

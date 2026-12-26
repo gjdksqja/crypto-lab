@@ -1,0 +1,232 @@
+# DATA-FORMAT.md — 데이터 형태 정리 (1회차 구현 기준)
+
+상태: `구현` | 기준 시점: 2026-12-06 | 예시 값은 실제 로컬 DB에서 가져온 비민감 값(일부 생략)
+
+---
+
+## 1. 한눈에 보기 — 무엇이 어디에 있나
+
+| 데이터 | 형태 | 위치 | 비고 |
+|---|---|---|---|
+| KEK (회사별 Transit 키) | AES-256-GCM 키, 버전 있음 | **OpenBao 안에만** | 앱·DB로 나오지 않음. export 불가 |
+| 평문 DEK | 32바이트 | **앱 메모리에만**, 요청 동안 | 요청이 끝나면 0으로 지움. DB·로그에 없음 |
+| wrapped DEK | `vault:v1:...` 문자열 | DB `dek.wrapped_dek` | KEK로 감싼 DEK. OpenBao가 있어야 풀 수 있음 |
+| 업무 원문 | UTF-8 문자열 | 요청·응답 본문에만 | DB에는 암호문만 |
+| 암호문 | `nonce`(12B) + `ct`(암호문‖tag 16B) | DB `record` | |
+| API 키 원문 | 랜덤 문자열 | `C:\dev\crypto-lab-secrets\api-keys.json` | DB에는 SHA-256 해시만 |
+| OpenBao 토큰·unseal 키 | 문자열 | `C:\dev\crypto-lab-secrets\` | 저장소 밖 |
+
+---
+
+## 2. 데이터 흐름
+
+### 쓰기 `POST /api/records`
+
+```text
+1. ApiKeyFilter: Bearer 키 → SHA-256 → app_user 조회 → Actor(alice, tenant-a)
+2. record_id = 새 UUID                     (AAD에 넣기 위해 암호화 전에 생성)
+3. DekService.forEncrypt(tenant-a)
+     ├─ ACTIVE DEK 없음 → OpenBao POST /v1/transit/datakey/plaintext/tenant-a-kek
+     │                    → 평문 DEK + wrapped DEK → dek 테이블에 wrapped만 저장
+     └─ ACTIVE DEK 있음 → OpenBao POST /v1/transit/decrypt/tenant-a-kek (unwrap) → 평문 DEK
+4. dek.encrypt_count + 1 (상한 확인)
+5. nonce = SecureRandom 12바이트
+6. AAD = Aad.build(1, tenant-a, "record", field_name, record_id, dek_id)
+7. ct = AES-256-GCM(DEK, nonce, 원문, AAD)   → 암호문 ‖ tag(16B)
+8. record 테이블에 (record_id, tenant_id, field_name, dek_id, fmt_ver, nonce, ct) 저장
+9. 평문 DEK 0으로 지움, 감사 이벤트 1줄 출력
+```
+
+### 읽기 `GET /api/records/{record_id}`
+
+```text
+1. 인증 (위와 같음)
+2. record 조회 → 없으면 404
+3. record.tenant_id ≠ actor.tenant_id → 403 FORBIDDEN_TENANT   ← OpenBao 호출 전에 거부
+4. dek 조회 → dek.tenant_id ≠ record.tenant_id 이면 DECRYPT_FAILED
+5. OpenBao unwrap → 평문 DEK                  (1회차: 캐시 없음, 매번 호출)
+6. AAD 다시 구성 → AES-GCM 복호화 → tag/AAD 불일치면 DECRYPT_FAILED
+7. 평문 DEK 0으로 지움, 감사 이벤트 1줄 출력
+```
+
+---
+
+## 3. DB 테이블 (`app/src/main/resources/schema.sql`)
+
+### `tenant` — 회사와 KEK 연결
+
+| 컬럼 | 타입 | 예시 |
+|---|---|---|
+| tenant_id | TEXT PK | `tenant-a` |
+| kek_name | TEXT UNIQUE | `tenant-a-kek` |
+
+### `app_user` — 호출자 (인증용)
+
+| 컬럼 | 타입 | 예시 |
+|---|---|---|
+| actor_id | TEXT PK | `alice` |
+| tenant_id | TEXT FK | `tenant-a` |
+| api_key_sha256 | TEXT UNIQUE | `edccb5d8e716…` (64자 hex, 키 원문 아님) |
+| created_at | TIMESTAMPTZ | |
+
+가상 사용자: `alice`, `amy` (tenant-a) / `bob`, `ben` (tenant-b)
+
+### `dek` — 회사별 DEK 세대
+
+| 컬럼 | 타입 | 예시 | 의미 |
+|---|---|---|---|
+| dek_id | UUID PK | `4c3003a8-a542-…` | AAD에 들어감 |
+| tenant_id | TEXT FK | `tenant-a` | |
+| generation | INT | `1` | **앱이 관리하는 DEK 세대.** DEK를 교체하면 2, 3… |
+| kek_name | TEXT | `tenant-a-kek` | 어느 KEK로 감쌌나 |
+| kek_version | INT | `1` | **KEK 버전.** wrapped_dek의 `v1`과 같음 |
+| wrapped_dek | TEXT | `vault:v1:J/4MDdxrYgnC1GR…` (89자) | KEK로 감싼 DEK |
+| status | TEXT | `ACTIVE` / `RETIRED` | 회사마다 ACTIVE는 최대 1개 (부분 유니크 인덱스) |
+| encrypt_count | BIGINT | `155` | 이 DEK로 암호화한 건수 (상한 `lab.dek-max-encryptions` = 1,000,000) |
+| created_at | TIMESTAMPTZ | | |
+
+> **generation과 kek_version은 다르다.** KEK를 회전하면(OpenBao) kek 쪽 버전만 오르고 DEK는 그대로다. DEK를 교체하면(앱) generation이 오른다. 2회차에서 실험한다.
+
+### `record` — 암호화된 업무 데이터
+
+| 컬럼 | 타입 | 예시 | 의미 |
+|---|---|---|---|
+| record_id | UUID PK | `e2fce8ba-3a20-…` | 앱이 암호화 전에 생성 |
+| tenant_id | TEXT FK | `tenant-a` | 인가 확인 + AAD |
+| field_name | TEXT | `contact` | AAD |
+| dek_id | UUID FK | `4c3003a8-…` | 어느 DEK로 암호화했나 |
+| fmt_ver | SMALLINT | `1` | 암호문 포맷 버전 (AAD에 포함) |
+| nonce | BYTEA(12) | `e4716da967bf37bbe57ec708` | 레코드마다 새로 생성 |
+| ct | BYTEA | 58바이트, `4cba3865edb8d3e4…` | 암호문 ‖ tag(마지막 16바이트) |
+| created_by | TEXT | `alice` | |
+| created_at | TIMESTAMPTZ | | |
+
+현재 건수(2026-12-06 시험 후): record 261, dek 2(회사당 1), app_user 4
+
+---
+
+## 4. 바이트 수준 형식
+
+### 레코드 암호문 (`record.nonce`, `record.ct`)
+
+```text
+nonce : [12 bytes]                         SecureRandom
+ct    : [ N bytes 암호문 ][ 16 bytes tag ]   N = 원문 UTF-8 길이 (GCM은 길이를 숨기지 않음)
+예    : 시드 값 42바이트 → ct 58바이트
+```
+
+### wrapped DEK (`dek.wrapped_dek`, OpenBao Transit 형식)
+
+```text
+vault:v1:<base64( OpenBao 내부 nonce ‖ 암호화된 32바이트 DEK ‖ tag )>
+└접두사┘└KEK 버전┘
+예: 89자 = "vault:v1:"(9) + base64 80자(60바이트)
+```
+
+내부 구조는 OpenBao 구현에 속한다. 앱은 접두사의 버전 번호만 해석하고 나머지는 그대로 저장·전달한다.
+
+### AAD (`Aad.java`, fmt_ver = 1)
+
+```text
+[4B 길이][ "crypto-lab/aad" ]
+[2B fmt_ver = 0x0001]
+[4B 길이][ tenant_id   UTF-8 ]   예: "tenant-a"
+[4B 길이][ table       UTF-8 ]   "record"
+[4B 길이][ field_name  UTF-8 ]   예: "contact"
+[4B 길이][ record_id   ASCII ]   UUID 36자
+[4B 길이][ dek_id      ASCII ]   UUID 36자
+```
+
+길이 접두사(빅엔디언 4바이트) 덕분에 `("ab","c")`와 `("a","bc")`가 같은 바이트열이 되지 않는다. AAD는 DB에 저장하지 않고, 읽을 때 행의 값으로 다시 만든다. 그래서 행의 값이나 암호문 위치가 바뀌면 복호화가 실패한다.
+
+---
+
+## 5. API 형식 (JSON 필드는 snake_case)
+
+### 요청
+
+```http
+POST /api/records
+Authorization: Bearer <api_key>
+Content-Type: application/json
+
+{"field_name": "contact", "value": "tenant-a 가상고객 0000 / 010-0000-1234"}
+```
+
+- `field_name`: 소문자로 시작, `[a-z0-9_]` 최대 32자
+- `value`: UTF-8 최대 4096바이트
+
+### 응답
+
+```json
+// 201 Created  (POST)
+{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "field_name": "contact",
+ "dek_id": "4c3003a8-…", "dek_generation": 1, "kek_name": "tenant-a-kek", "kek_version": 1}
+
+// 200 OK  (GET /api/records/{record_id})
+{"record_id": "e2fce8ba-…", "tenant_id": "tenant-a", "field_name": "contact",
+ "value": "tenant-a 가상고객 0000 / 010-0000-1234",
+ "dek_id": "4c3003a8-…", "dek_generation": 1, "kek_name": "tenant-a-kek", "kek_version": 1}
+
+// 오류 (모든 실패 공통) — 키, 토큰, 원문, 스택 트레이스는 넣지 않음
+{"reason_code": "FORBIDDEN_TENANT", "request_id": "bc8c5123-…"}
+```
+
+### reason_code
+
+| HTTP | reason_code | 언제 |
+|---|---|---|
+| 400 | BAD_REQUEST | 입력 형식 오류, 잘못된 UUID |
+| 401 | UNAUTHENTICATED | API 키 없음/불일치 |
+| 403 | FORBIDDEN_TENANT | 다른 회사 레코드 |
+| 404 | RECORD_NOT_FOUND | 없는 record_id (※ 다른 회사 레코드는 403이라 존재 여부가 드러남 — 남은 문제) |
+| 409 | DEK_EXHAUSTED | DEK 암호화 상한 도달 |
+| 500 | DECRYPT_FAILED | tag/AAD 불일치, 변조, DEK 회사 불일치 |
+| 500 | ENCRYPT_FAILED, INTERNAL_ERROR | |
+| 502 | KMS_FORBIDDEN, KMS_ERROR | OpenBao가 권한 거부/형식 오류 (설정 문제) |
+| 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
+| 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음 |
+
+---
+
+## 6. 감사 이벤트 (JSON Lines, App A stdout)
+
+```json
+{"event_id":"76da058d-…","timestamp":"2026-12-06T09:42:02.976277187Z",
+ "request_id":"db4c8b19-…","instance_id":"app-a",
+ "actor_id":"alice","actor_type":"user","tenant_id":"tenant-a",
+ "action":"record.read","target_id":"e2fce8ba-…",
+ "key_id":"tenant-a-kek","key_version":1,"dek_id":"4c3003a8-…","dek_generation":1,
+ "result":"ALLOW","reason_code":null,
+ "kms_ops":["unwrap:tenant-a-kek:v1"]}
+```
+
+| 필드 | 의미 |
+|---|---|
+| action | `record.create`, `record.read`, `auth.api_key` |
+| result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
+| kms_ops | 이 요청에서 OpenBao를 호출한 기록. 다른 회사 접근 거부 시 `[]` (호출 안 함) |
+| request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
+
+원문, 평문 DEK, 토큰, API 키는 넣지 않는다. OpenBao 자체 감사 로그(Audit Device)는 아직 없다(4회차).
+
+---
+
+## 7. 비밀 파일 (`C:\dev\crypto-lab-secrets\`, 저장소 밖) — 이름과 용도만
+
+| 파일 | 내용 | 누가 쓰나 |
+|---|---|---|
+| `postgres.env` | DB 계정·비밀번호 | compose (postgres, app-a) |
+| `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
+| `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
+| `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |
+| `api-keys.json` | 가상 사용자 API 키 원문 | `lab.py`, 테스트 |
+
+## 8. 증거 파일 (`results/session1/`)
+
+| 파일 | 내용 |
+|---|---|
+| `seed-manifest.json` | 시드 레코드의 record_id, tenant_id, seed_index, dek_id, kek_version (원문 없음. 원문은 `lab.seed_value()`로 다시 계산) |
+| `<시나리오 ID>.json` | 단계별 요청 경로, 행위자, 응답 코드, reason_code, 식별자 |
+| `runs/<실행시각>/` | 실행별 보관본 (실패한 실행의 증거가 덮어써지지 않도록) |
+| `junit.xml` | pytest 결과 |

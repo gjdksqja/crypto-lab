@@ -1,0 +1,22 @@
+# 비밀과 백업은 저장소 밖에 둔다. 아래 규칙은 실수로 들어왔을 때를 위한 안전망이다.
+.local-secrets/
+*.token
+*.unseal
+.env
+.env.*
+
+# Backups: OpenBao snapshots, DB dumps
+backups/
+*.snap
+*.dump
+
+# Build / IDE
+build/
+.gradle/
+out/
+target/
+.idea/
+*.iml
+.vscode/
+__pycache__/
+.venv/

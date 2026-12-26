@@ -1,0 +1,117 @@
+# crypto-lab — 암호화 시스템 검증 실습
+
+상태: 1회차 `구현` / 시험 `실험 통과`(9회 실행 중 8회 전체 통과, 1회 실패 원인 미확정 → [TESTS.md](TESTS.md))
+기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
+
+> 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
+> 모든 포트는 `127.0.0.1`에만 열린다. OpenBao는 TLS 없이 동작한다(로컬 한정, DESIGN.md 6절).
+
+## 구성
+
+```text
+pytest (호스트)  ──HTTP──▶  App A :8081  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
+                                 └────────JDBC────────▶  PostgreSQL :5432
+```
+
+| 구성 요소 | 버전 |
+|---|---|
+| OpenBao | 2.7.3 (`openbao/openbao:2.7.3`) |
+| PostgreSQL | 17 (`postgres:17-alpine`) |
+| App | Spring Boot 4.2.0, Java 21 (Temurin), Gradle 9 (Docker 안에서 빌드) |
+| 테스트 | Python 3.12, pytest 8.4.2 |
+| 실행 환경 | Windows 11 + WSL2 + Docker Desktop 4.101 (엔진 29.10.1) |
+
+## 소스 위치
+
+```text
+C:\dev\crypto-lab
+├─ compose.yaml                     # 컨테이너 3개 정의 (openbao, postgres, app-a)
+├─ infra/openbao/
+│  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener)
+│  └─ policies/
+│     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt 만
+│     └─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
+├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
+├─ app/                             # Spring Boot 앱
+│  ├─ Dockerfile, build.gradle
+│  └─ src/main/java/lab/crypto/
+│     ├─ crypto/AesGcm.java         # ★ AES-256-GCM (JCA), nonce 생성
+│     ├─ crypto/Aad.java            # ★ AAD 바이트열 구성 (길이 접두사)
+│     ├─ kms/TransitClient.java     # ★ OpenBao 호출: datakey 발급, unwrap
+│     ├─ dek/DekService.java        # ★ 회사별 DEK 세대: 생성, 조회, 암호화 건수 상한
+│     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
+│     ├─ record/RecordController.java  # API
+│     ├─ auth/ApiKeyFilter.java     # 호출자 인증 (API 키 → SHA-256 → app_user)
+│     ├─ audit/AuditEvent.java, AuditLog.java  # 감사 이벤트 JSON Lines
+│     └─ web/                       # 오류 응답, request_id, reason_code
+│  └─ src/main/resources/
+│     ├─ schema.sql                 # ★ DB 스키마
+│     └─ application.properties
+│  └─ src/test/java/.../AesGcmTest.java  # 단위 테스트 (빌드 시 실행)
+├─ tests/test_session1.py           # 1회차 시나리오 (T1-01 ~ T1-06, ENV-01)
+├─ results/session1/                # 비민감 증거 (최신 + runs/<실행시각>/)
+└─ reference/                       # 기준 문서 원본 (수정하지 않음)
+
+C:\dev\crypto-lab-secrets            # ⚠ 저장소 밖: unseal 키, root/관리자/앱 토큰, API 키, DB 비밀번호
+```
+
+★ = 보안 핵심 모듈 (검토 우선순위가 높음)
+
+## 실행
+
+사전 조건: Docker Desktop이 켜져 있어야 한다 (`docker version`에 Server가 표시되는지 확인).
+
+```powershell
+python scripts/lab.py all
+```
+
+처음 실행하면 다음을 순서대로 한다: 비밀 파일 생성 → OpenBao·PostgreSQL 기동 → OpenBao 초기화·unseal → Transit·정책·토큰·KEK 생성 → 앱 빌드·기동 → 사용자 4명 → 레코드 200건. 이미 된 단계는 건너뛴다.
+
+테스트 (처음 한 번만 venv 준비):
+
+```powershell
+python -m venv .venv
+```
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+```
+```powershell
+.venv\Scripts\python -m pytest tests -v
+```
+
+## 재시작 · 종료
+
+PC 재부팅이나 `docker compose restart openbao` 뒤에는 OpenBao가 **sealed** 상태로 올라온다(자동 unseal 없음). 다음 명령으로 푼다.
+
+```powershell
+docker compose up -d
+```
+```powershell
+python scripts/lab.py unseal
+```
+
+상태 확인:
+
+```powershell
+python scripts/lab.py status
+```
+
+종료 (데이터는 볼륨에 남는다):
+
+```powershell
+docker compose down
+```
+
+**완전 초기화** (OpenBao 키, DB 데이터 모두 삭제, 되돌릴 수 없음): `docker compose down -v` 후 `C:\dev\crypto-lab-secrets\`의 `openbao-init.json`, `kms-admin-token.json`, `app.env`, `api-keys.json`을 지우고 `python scripts/lab.py all`.
+
+## 감사 로그 보기
+
+```powershell
+docker compose logs app-a --no-log-prefix | Select-String '"action"'
+```
+
+## 주의
+
+- 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`(3회차에 생성)에 둔다. 둘 다 저장소와 OneDrive 밖이다. 비밀 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
+- Norton의 HTTPS 검사가 켜져 있으면 앱 이미지 빌드가 `PKIX path building failed`로 실패한다(2026-12-26 확인, TESTS.md).
+- root 토큰은 초기 설정에만 쓰고 앱에는 주지 않는다. 앱은 `app-crypto` 정책 토큰만 쓴다.

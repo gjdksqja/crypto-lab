@@ -1,0 +1,96 @@
+{
+  "scenario_id": "T1-05",
+  "title": "OpenBao 권한 경계: 앱 토큰 vs 관리자 토큰",
+  "started_at": "2026-12-26T08:51:05.312315+00:00",
+  "steps": [
+    {
+      "step": "POST /v1/transit/datakey/plaintext/tenant-a-kek",
+      "token_role": "app-crypto",
+      "status": 200
+    },
+    {
+      "step": "POST /v1/transit/decrypt/tenant-a-kek",
+      "token_role": "app-crypto",
+      "status": 200
+    },
+    {
+      "step": "POST /v1/transit/keys/tenant-a-kek/rotate",
+      "token_role": "app-crypto",
+      "status": 403
+    },
+    {
+      "step": "POST /v1/transit/keys/tenant-a-kek/config",
+      "token_role": "app-crypto",
+      "status": 403
+    },
+    {
+      "step": "POST /v1/transit/keys/app-made-key",
+      "token_role": "app-crypto",
+      "status": 403
+    },
+    {
+      "step": "GET /v1/transit/export/encryption-key/tenant-a-kek",
+      "token_role": "app-crypto",
+      "status": 403
+    },
+    {
+      "step": "GET /v1/sys/policies/acl",
+      "token_role": "app-crypto",
+      "status": 403
+    },
+    {
+      "step": "GET /v1/transit/keys/tenant-a-kek",
+      "token_role": "kms-admin",
+      "status": 200
+    },
+    {
+      "step": "POST /v1/transit/decrypt/tenant-a-kek",
+      "token_role": "kms-admin",
+      "status": 403
+    },
+    {
+      "step": "POST /v1/transit/datakey/wrapped/tenant-a-kek",
+      "token_role": "kms-admin",
+      "status": 403
+    },
+    {
+      "step": "GET /v1/transit/export/encryption-key/tenant-a-kek",
+      "token_role": "kms-admin",
+      "status": 403
+    },
+    {
+      "step": "summary",
+      "actual": {
+        "app datakey": 200,
+        "app decrypt(unwrap)": 200,
+        "app rotate": 403,
+        "app key config": 403,
+        "app create key": 403,
+        "app export": 403,
+        "app read policies": 403,
+        "admin read key": 200,
+        "admin decrypt(unwrap)": 403,
+        "admin datakey": 403,
+        "admin export": 403
+      },
+      "expected": {
+        "app datakey": 200,
+        "app decrypt(unwrap)": 200,
+        "app rotate": 403,
+        "app key config": 403,
+        "app create key": 403,
+        "app export": 403,
+        "app read policies": 403,
+        "admin read key": 200,
+        "admin decrypt(unwrap)": 403,
+        "admin datakey": 403,
+        "admin export": 403
+      }
+    },
+    {
+      "step": "latest_version after test",
+      "latest_version": 1
+    }
+  ],
+  "finished_at": "2026-12-26T08:51:05.386702+00:00"
+}

@@ -1,0 +1,61 @@
+package lab.crypto.record;
+
+import java.util.Map;
+import java.util.UUID;
+
+import lab.crypto.LabProperties;
+import lab.crypto.auth.Actor;
+import lab.crypto.auth.ApiKeyFilter;
+import lab.crypto.record.RecordService.CreatedRecord;
+import lab.crypto.record.RecordService.ReadRecord;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * API (이 연결에서 앱은 "서버"이고, 인증은 ApiKeyFilter, 인가는 RecordService 가 집행한다).
+ * <pre>
+ * GET  /api/health                 인증 없음
+ * POST /api/records                {"field_name": "contact", "value": "..."} → 201
+ * GET  /api/records/{record_id}    → 200 (같은 회사만)
+ * </pre>
+ */
+@RestController
+@RequestMapping("/api")
+public class RecordController {
+
+    private final RecordService records;
+    private final LabProperties props;
+
+    public RecordController(RecordService records, LabProperties props) {
+        this.records = records;
+        this.props = props;
+    }
+
+    public record CreateRequest(String fieldName, String value) {
+    }
+
+    @GetMapping("/health")
+    public Map<String, String> health() {
+        return Map.of("status", "UP", "instance_id", props.instanceId());
+    }
+
+    @PostMapping("/records")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreatedRecord create(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor,
+            @RequestBody CreateRequest req) {
+        return records.create(actor, req.fieldName(), req.value());
+    }
+
+    @GetMapping("/records/{recordId}")
+    public ReadRecord read(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable UUID recordId) {
+        return records.read(actor, recordId);
+    }
+}

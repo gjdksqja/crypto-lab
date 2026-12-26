@@ -1,0 +1,38 @@
+{
+  "scenario_id": "T1-06",
+  "title": "OpenBao 중지·sealed 상태에서 fail-closed",
+  "started_at": "2026-12-26T08:51:05.387751+00:00",
+  "steps": [
+    {
+      "step": "docker compose stop openbao"
+    },
+    {
+      "step": "GET while stopped",
+      "record_id": "c9a9ef15-1645-4fe1-bcd7-1e73b3e039e0",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE",
+      "response_has_value": false
+    },
+    {
+      "step": "POST while stopped",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE"
+    },
+    {
+      "step": "docker compose start openbao (unseal 전)",
+      "sealed": true
+    },
+    {
+      "step": "GET while sealed",
+      "record_id": "c9a9ef15-1645-4fe1-bcd7-1e73b3e039e0",
+      "status": 503,
+      "reason_code": "KMS_UNAVAILABLE"
+    },
+    {
+      "step": "unseal 후 GET",
+      "record_id": "c9a9ef15-1645-4fe1-bcd7-1e73b3e039e0",
+      "status": 200
+    }
+  ],
+  "finished_at": "2026-12-26T08:51:14.063435+00:00"
+}

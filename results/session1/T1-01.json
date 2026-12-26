@@ -1,0 +1,193 @@
+{
+  "scenario_id": "T1-01",
+  "title": "같은 회사 사용자가 자기 회사 레코드를 복호화",
+  "started_at": "2026-12-26T08:51:03.420966+00:00",
+  "steps": [
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "23938a85-9c43-46df-8f57-60e5ec7bd3b6",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "cd9f9498-5733-4a50-be65-3688d75ee2cf",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "cab93c67-8b0f-487d-a9fa-c3cc224a96bd",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "3af9e754-c6ea-4f40-85aa-8c6aed4d6b92",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "c7c7616d-a566-45b4-ab52-f014ef761da1",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "9abfd56d-6291-44ee-8675-ad50a2e9636a",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "9d3e398c-7be8-4100-81f5-d4ec6b68841f",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "933b0e43-9c2d-4b75-8ab4-cd3f671f8c65",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "5ce92352-6a1c-4e33-a065-f62b99436aa8",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "205880b8-483f-41fb-8d8d-bf5f2594180f",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "c4bdd398-931c-410f-8e9e-3425274532aa",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "ce27f17d-af30-4052-9238-a7d534fd999f",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "0a8f5f8a-c79d-41e4-ba78-dc41b6e7fbc9",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "897a1554-de02-42ed-b088-7bf767617e6f",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "8c3770ae-2919-479b-8876-32c6b0d89240",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "18f55eba-a7b8-4ab7-9796-f68d217740d3",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "amy",
+      "record_id": "d478bf77-7131-42d1-96f4-3d94d28a2888",
+      "status": 200,
+      "dek_id": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "ee58ea9c-095b-43b9-a8d6-b2029ada26e7",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "461fbfa4-1ccd-4b82-b4d9-4fe7478e1676",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "GET /api/records/{id}",
+      "actor": "ben",
+      "record_id": "f706a190-6b88-44fa-89ca-5f96fe53880b",
+      "status": 200,
+      "dek_id": "af7b50f6-c756-4c2d-b14b-c1158432f1fa",
+      "kek_version": 1,
+      "value_matches_seed": true
+    },
+    {
+      "step": "summary",
+      "sampled": 20,
+      "matched": 20
+    }
+  ],
+  "finished_at": "2026-12-26T08:51:03.584331+00:00"
+}
