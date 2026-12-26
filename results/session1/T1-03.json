@@ -1,23 +1,23 @@
 {
   "scenario_id": "T1-03",
   "title": "다른 회사 사용자의 접근 거부 (OpenBao 호출 전)",
-  "started_at": "2026-12-26T09:52:16.833647+00:00",
+  "started_at": "2026-12-26T09:56:50.881194+00:00",
   "steps": [
     {
       "step": "GET /api/records/{id} as tenant-b user",
       "actor": "bob",
-      "record_id": "c2156d73-df85-41b9-a4e1-5e608192b9ec",
+      "record_id": "9a667be8-4bd0-4053-aace-9062fb55850a",
       "status": 403,
       "reason_code": "FORBIDDEN_TENANT",
-      "request_id": "004a17f9-a0e7-453d-ad68-a6283edcb25c",
+      "request_id": "5ef99c32-85be-4651-8b28-1fe6a174ce0c",
       "audit_kms_ops": []
     },
     {
       "step": "GET same record as owner",
       "actor": "alice",
-      "record_id": "c2156d73-df85-41b9-a4e1-5e608192b9ec",
+      "record_id": "9a667be8-4bd0-4053-aace-9062fb55850a",
       "status": 200
     }
   ],
-  "finished_at": "2026-12-26T09:52:17.106772+00:00"
+  "finished_at": "2026-12-26T09:56:51.137700+00:00"
 }

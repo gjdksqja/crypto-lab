@@ -31,6 +31,7 @@ C:\dev\crypto-lab
 │  └─ policies/
 │     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt 만
 │     └─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
+├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
@@ -45,7 +46,6 @@ C:\dev\crypto-lab
 │     ├─ audit/AuditEvent.java, AuditLog.java  # 감사 이벤트 JSON Lines
 │     └─ web/                       # 오류 응답, request_id, reason_code
 │  └─ src/main/resources/
-│     ├─ schema.sql                 # ★ DB 스키마
 │     └─ application.properties
 │  └─ src/test/java/.../AesGcmTest.java  # 단위 테스트 (빌드 시 실행)
 ├─ tests/test_session1.py           # 1회차 시나리오 (T1-01 ~ T1-06, ENV-01)

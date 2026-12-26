@@ -51,7 +51,7 @@
 
 ---
 
-## 3. DB 테이블 (`app/src/main/resources/schema.sql`)
+## 3. DB 테이블 (`infra/postgres/schema.sql`)
 
 ### `tenant` — 회사와 KEK 연결
 
@@ -219,7 +219,8 @@ Content-Type: application/json
 
 | 파일 | 내용 | 누가 쓰나 |
 |---|---|---|
-| `postgres.env` | DB 계정·비밀번호 | compose (postgres, app-a) |
+| `postgres.env` | DB 관리자 계정 `lab` | compose (postgres), `lab.py`, 테스트 |
+| `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a) |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |

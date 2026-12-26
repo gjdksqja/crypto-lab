@@ -1,4 +1,5 @@
--- crypto-lab 스키마 (앱 기동 시 실행, 반복 실행해도 안전)
+-- crypto-lab 스키마. 관리자 계정으로 `python scripts/lab.py migrate`가 실행한다 (반복 실행해도 안전)
+-- 앱은 이 파일을 실행하지 않으며 테이블을 만들거나 바꿀 권한이 없다.
 -- 평문 데이터 키와 업무 원문은 저장하지 않는다.
 
 CREATE TABLE IF NOT EXISTS tenant (

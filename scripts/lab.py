@@ -1,10 +1,10 @@
 """crypto-lab 운영 스크립트 (표준 라이브러리만 사용).
 
 사용법 (프로젝트 루트에서):
-    python scripts/lab.py all          # 처음부터 끝까지: bootstrap → up → init → setup-kms → app → users → seed
+    python scripts/lab.py all          # 처음부터 끝까지: bootstrap → up → init → setup-kms → migrate → app → users → seed
     python scripts/lab.py status       # 컨테이너·OpenBao·키 버전 상태
     python scripts/lab.py unseal       # OpenBao 컨테이너 재시작 후 unseal
-    python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | app | users | seed
+    python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
 원칙:
 - 토큰, unseal 키, API 키는 crypto-lab-secrets/ 에만 저장하고 화면에 출력하지 않는다.
@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SECRETS = ROOT.parent / "crypto-lab-secrets"  # 저장소 밖 (V2.1 규칙)
 RESULTS = ROOT / "results" / "session1"
 POLICIES = ROOT / "infra" / "openbao" / "policies"
+PG_SQL = ROOT / "infra" / "postgres"
 
 BAO_ADDR = "http://127.0.0.1:8200"
 APP_A = "http://127.0.0.1:8081"
@@ -44,7 +45,8 @@ USERS = {  # actor_id -> tenant_id (가상 사용자)
 INIT_FILE = SECRETS / "openbao-init.json"
 ADMIN_FILE = SECRETS / "kms-admin-token.json"
 APP_ENV = SECRETS / "app.env"
-PG_ENV = SECRETS / "postgres.env"
+PG_ENV = SECRETS / "postgres.env"      # DB 관리자 계정: 테이블 관리, 시험, 백업
+APP_DB_ENV = SECRETS / "app-db.env"    # 앱 전용 DB 계정: 서버만 사용
 API_KEYS = SECRETS / "api-keys.json"
 BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
@@ -154,6 +156,9 @@ def bootstrap() -> None:
         log("postgres.env 생성 (crypto-lab-secrets/)")
     else:
         log("postgres.env 이미 있음")
+    if not APP_DB_ENV.exists():
+        write_secret(APP_DB_ENV, f"LAB_DB_USER=lab_app\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
+        log("app-db.env 생성 (crypto-lab-secrets/)")
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
 
@@ -259,6 +264,21 @@ def setup_kms() -> None:
         log(f"KEK {kek} 생성: HTTP {status}")
 
 
+def migrate() -> None:
+    """관리자 계정으로 테이블과 앱 계정 권한을 맞춘다. 앱은 이 작업을 할 권한이 없다."""
+    password = read_env(APP_DB_ENV)["LAB_DB_PASSWORD"]
+    psql("\n".join([
+        "SET client_min_messages = warning;",
+        "SET log_min_error_statement = panic;",  # 비밀번호가 든 문장이 DB 로그에 남지 않게 한다
+        "SELECT 'CREATE ROLE lab_app' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'lab_app') \\gexec",
+        "ALTER ROLE lab_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
+        f"PASSWORD '{password}';",
+    ]))
+    sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
+    psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
+    log("테이블과 앱 DB 계정(lab_app) 권한 적용")
+
+
 def app() -> None:
     compose("up", "-d", "--build", "app-a")
     wait_for("App A 기동", lambda: http("GET", f"{APP_A}/api/health")[0] == 200, timeout=180)
@@ -330,6 +350,7 @@ def all_steps() -> None:
     up()
     init()
     setup_kms()
+    migrate()
     app()
     users()
     existing = psql("SELECT count(*) FROM record;")
@@ -342,7 +363,7 @@ def all_steps() -> None:
 
 STEPS = {
     "bootstrap": bootstrap, "up": up, "init": init, "unseal": unseal, "setup-kms": setup_kms,
-    "app": app, "users": users, "seed": seed, "status": status, "all": all_steps,
+    "migrate": migrate, "app": app, "users": users, "seed": seed, "status": status, "all": all_steps,
 }
 
 
