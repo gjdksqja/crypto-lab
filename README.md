@@ -10,7 +10,7 @@
 
 ```text
 pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
-                                 └────────JDBC────────▶  PostgreSQL :5432
+                                 └────────JDBC────────▶  PostgreSQL (PC에는 포트를 열지 않음)
 ```
 
 | 구성 요소 | 버전 |
@@ -117,6 +117,7 @@ docker compose logs app-a --no-log-prefix | Select-String '"action"'
 ## 주의
 
 - 키 교체: `keys`, `rotate-kek`, `rewrap`, `switch-dek`, `reencrypt` (각각 `--tenant`). 순서는 DESIGN.md 13절. 백업이 생기기 전에는 `tenant-c`에서만 실행한다.
+- DB에 직접 접속: `docker compose exec postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'`
 - 회사 긴급 차단: `python scripts/lab.py block --tenant tenant-b --reason "..."`, 해제는 `unblock --tenant tenant-b`.
 - 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
 - 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`(3회차에 생성)에 둔다. 둘 다 저장소와 OneDrive 밖이다. 비밀 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.

@@ -1,0 +1,49 @@
+{
+  "scenario_id": "ISO-02",
+  "title": "메모리는 컨테이너마다 따로이고, 한 대의 문제가 다른 대로 번지지 않는다",
+  "started_at": "2026-12-26T12:17:29.383143+00:00",
+  "steps": [
+    {
+      "step": "컨테이너 안에서 본 한도 (메모리, 스왑)",
+      "limits": {
+        "crypto-lab-postgres-1": [
+          "536870912",
+          "0"
+        ],
+        "crypto-lab-openbao-1": [
+          "268435456",
+          "0"
+        ],
+        "crypto-lab-app-a-1": [
+          "805306368",
+          "0"
+        ],
+        "crypto-lab-app-b-1": [
+          "805306368",
+          "0"
+        ]
+      }
+    },
+    {
+      "step": "임시 서버가 한도를 넘김",
+      "killed_inside": 1,
+      "other_servers": {
+        "app-a": 200,
+        "app-b": 200
+      },
+      "others_restarted": false
+    },
+    {
+      "step": "A 강제 종료",
+      "b_while_a_down": [
+        200,
+        "hit"
+      ],
+      "a_after_restart": [
+        200,
+        "miss"
+      ]
+    }
+  ],
+  "finished_at": "2026-12-26T12:17:36.550458+00:00"
+}

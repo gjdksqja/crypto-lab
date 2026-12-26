@@ -1,10 +1,14 @@
 # crypto-lab 구성 (OpenBao + PostgreSQL + App A, B)
+# 컨테이너 하나를 서버 한 대로 본다: 네트워크, 메모리 한도, 볼륨을 나눈다 (DESIGN.md 14절).
 # 모든 포트는 127.0.0.1에만 바인딩한다. 비밀 값은 ../crypto-lab-secrets/ (저장소 밖)에서 읽는다.
 name: crypto-lab
 
 services:
   openbao:
     image: openbao/openbao:2.7.3
+    networks: [kms-net]
+    mem_limit: 256m
+    memswap_limit: 256m            # 메모리 한도와 같게 = 스왑 사용 안 함 (키가 디스크로 나가지 않게)
     command: ["server"]          # 엔트리포인트가 -config=/openbao/config 를 붙인다
     ports:
       - "127.0.0.1:8200:8200"
@@ -22,8 +26,9 @@ services:
 
   postgres:
     image: postgres:17-alpine
-    ports:
-      - "127.0.0.1:5432:5432"
+    networks: [db-net]             # PC에도 포트를 열지 않는다. 관리 작업은 docker compose exec 로 한다
+    mem_limit: 512m
+    memswap_limit: 512m
     env_file:
       - ../crypto-lab-secrets/postgres.env  # python scripts/lab.py bootstrap 이 생성
     volumes:
@@ -40,6 +45,9 @@ services:
       secrets:
         - build_extra_ca           # 빌드 단계에서만 쓰는 추가 루트 인증서 (비어 있을 수 있음)
     image: crypto-lab-app:local
+    networks: [db-net, kms-net]    # DB와 키 서버 양쪽에 닿는 것은 앱뿐이다
+    mem_limit: 768m
+    memswap_limit: 768m
     ports:
       - "127.0.0.1:8081:8080"
     env_file:
@@ -80,6 +88,11 @@ services:
 secrets:
   build_extra_ca:
     file: ../crypto-lab-secrets/build-extra-ca.pem
+
+networks:
+  db-net:
+    internal: true                 # 밖으로 나가는 길 없음. PC에 연 포트로 돌아서 OpenBao에 가는 길도 막는다
+  kms-net:                         # 관리 스크립트가 127.0.0.1:8200 을 써야 해서 internal 로 할 수 없다
 
 volumes:
   openbao-data:

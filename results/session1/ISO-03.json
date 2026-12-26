@@ -1,0 +1,34 @@
+{
+  "scenario_id": "ISO-03",
+  "title": "볼륨은 각자 하나씩이고 서로의 볼륨은 보이지 않는다",
+  "started_at": "2026-12-26T12:17:36.552025+00:00",
+  "steps": [
+    {
+      "step": "컨테이너별 볼륨",
+      "volumes": {
+        "crypto-lab-postgres-1": [
+          "crypto-lab_postgres-data"
+        ],
+        "crypto-lab-openbao-1": [
+          "crypto-lab_openbao-data"
+        ],
+        "crypto-lab-app-a-1": [],
+        "crypto-lab-app-b-1": []
+      }
+    },
+    {
+      "step": "데이터 폴더가 보이는가 (컨테이너 : 데이터 주인)",
+      "visible": {
+        "crypto-lab-postgres-1 : crypto-lab-postgres-1": true,
+        "crypto-lab-postgres-1 : crypto-lab-openbao-1": false,
+        "crypto-lab-openbao-1 : crypto-lab-postgres-1": false,
+        "crypto-lab-openbao-1 : crypto-lab-openbao-1": true,
+        "crypto-lab-app-a-1 : crypto-lab-postgres-1": false,
+        "crypto-lab-app-a-1 : crypto-lab-openbao-1": false,
+        "crypto-lab-app-b-1 : crypto-lab-postgres-1": false,
+        "crypto-lab-app-b-1 : crypto-lab-openbao-1": false
+      }
+    }
+  ],
+  "finished_at": "2026-12-26T12:17:37.272065+00:00"
+}

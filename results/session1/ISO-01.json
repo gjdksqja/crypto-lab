@@ -1,0 +1,41 @@
+{
+  "scenario_id": "ISO-01",
+  "title": "DB 와 키 서버는 서로 접속할 수 없고 앱만 양쪽에 닿는다",
+  "started_at": "2026-12-26T12:17:12.244666+00:00",
+  "steps": [
+    {
+      "step": "DB -> OpenBao",
+      "connected": {
+        "이름": false,
+        "IP 0": false,
+        "PC 우회": false
+      }
+    },
+    {
+      "step": "OpenBao -> DB",
+      "connected": {
+        "이름": false,
+        "IP 0": false,
+        "PC 우회": false,
+        "게이트웨이 0": false
+      }
+    },
+    {
+      "step": "앱 -> DB, OpenBao (대조)",
+      "connected": {
+        "app-a -> postgres": true,
+        "app-a -> openbao": true,
+        "app-b -> postgres": true,
+        "app-b -> openbao": true
+      }
+    },
+    {
+      "step": "접속 확인 도구 동작 (대조)",
+      "connected": {
+        "DB": true,
+        "OpenBao": true
+      }
+    }
+  ],
+  "finished_at": "2026-12-26T12:17:29.382102+00:00"
+}

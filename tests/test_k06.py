@@ -46,7 +46,7 @@ class Session:
 
 
 def wait_b_blocked() -> None:
-    ip = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "crypto-lab-app-b-1"],
+    ip = subprocess.run(["docker", "inspect", "-f", '{{(index .NetworkSettings.Networks "crypto-lab_db-net").IPAddress}}', "crypto-lab-app-b-1"],
                         capture_output=True, text=True).stdout.strip()
     lab.wait_for("B 가 잠금에서 멈춤", lambda: lab.psql(
         f"SELECT count(*) FROM pg_stat_activity WHERE client_addr = '{ip}' AND wait_event_type = 'Lock';") == "1",
