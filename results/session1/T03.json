@@ -1,0 +1,54 @@
+{
+  "scenario_id": "T03",
+  "title": "설정 한 칸을 바꾸면 그 칸과 버전, 수정 정보만 바뀐다",
+  "started_at": "2026-12-27T04:58:14.717648+00:00",
+  "steps": [
+    {
+      "step": "olga 가 설정 조회",
+      "http": 200,
+      "shown": [
+        "print_limit",
+        "retention_days"
+      ],
+      "stored": [
+        "beta_viewer",
+        "print_limit",
+        "retention_days"
+      ]
+    },
+    {
+      "step": "출력 한도만 수정",
+      "http": 200,
+      "columns_changed": [
+        "settings",
+        "updated_at",
+        "version"
+      ],
+      "settings_changed": [
+        "print_limit"
+      ],
+      "version": [
+        12,
+        13
+      ],
+      "other_tenants_same": {
+        "tenant-c": true,
+        "tenant-b": true
+      },
+      "documents_same": true
+    },
+    {
+      "step": "감사 기록",
+      "actor": "olga",
+      "action": "setting.change",
+      "target": "print_limit",
+      "detail": {
+        "before": "100",
+        "after": 50,
+        "version": 13,
+        "via": "relay:tenant-a"
+      }
+    }
+  ],
+  "finished_at": "2026-12-27T04:58:16.224196+00:00"
+}

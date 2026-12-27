@@ -1,13 +1,13 @@
 {
   "scenario_id": "K05",
   "title": "키 교체 네 단계에서 바뀌는 것과 그대로인 것",
-  "started_at": "2026-12-27T04:31:47.862833+00:00",
+  "started_at": "2026-12-27T04:55:49.484041+00:00",
   "steps": [
     {
       "step": "1. KEK 회전",
       "kek_version": [
-        22,
-        23
+        24,
+        25
       ],
       "dek_changed": [],
       "record_changed": [],
@@ -15,20 +15,20 @@
     },
     {
       "step": "2. 재포장",
-      "rewrapped": 88,
+      "rewrapped": 95,
       "dek_changed": [
         "kek_version",
         "wrapped_dek"
       ],
-      "stored_versions": "23|v23",
+      "stored_versions": "25|v25",
       "record_changed": [],
       "old_documents_readable": true
     },
     {
       "step": "3. 데이터 키 세대 전환",
       "generation": [
-        88,
-        89
+        95,
+        96
       ],
       "dek_changed": [
         "status"
@@ -41,10 +41,10 @@
       "first_run": {
         "converted": 2,
         "failed": 0,
-        "remaining": 7172
+        "remaining": 7684
       },
       "resumed": {
-        "converted": 7172,
+        "converted": 7684,
         "failed": 0,
         "remaining": 0
       },
@@ -63,5 +63,5 @@
       "deks_in_use": 1
     }
   ],
-  "finished_at": "2026-12-27T04:32:50.650655+00:00"
+  "finished_at": "2026-12-27T04:56:55.147875+00:00"
 }

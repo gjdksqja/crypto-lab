@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차는 중계 서버와 로그인(T01, T02)까지 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -55,6 +55,7 @@ C:\dev\crypto-lab
 │     ├─ auth/CallerFilter.java     # ★ 누가 보냈는지 확인: 중계 서버 + 세션, 또는 API 키
 │     ├─ auth/IdTokenVerifier.java  # ★ 본인확인 결과의 서명, 발급한 곳, 받을 곳, 유효기간 검사
 │     ├─ auth/LoginController.java  # ★ 로그인(한 번만 쓰기, 소속 확인, 세션 생성), 로그아웃
+│     ├─ setting/SettingService.java  # ★ 회사 설정 한 칸 수정 (낙관적 락, 감사 기록과 한 트랜잭션)
 │     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음
 │     └─ web/                       # 오류 응답, request_id, reason_code
 │  └─ src/main/resources/
@@ -79,7 +80,7 @@ C:\dev\crypto-lab-backups            # 저장소 밖: 암호화한 백업. 비�
 python scripts/lab.py all
 ```
 
-처음 실행하면 다음을 순서대로 한다: 비밀 파일 생성 → OpenBao·PostgreSQL 기동 → OpenBao 초기화·unseal → Transit·정책·토큰·KEK 생성 → 앱 빌드·기동 → 사용자 4명 → 레코드 200건. 이미 된 단계는 건너뛴다.
+처음 실행하면 다음을 순서대로 한다: 비밀 파일 생성 → OpenBao·PostgreSQL 기동 → OpenBao 초기화·unseal → Transit·정책·토큰·KEK 생성 → 앱 빌드·기동 → 사용자 7명 → 레코드 200건. 이미 된 단계는 건너뛴다.
 
 테스트 (처음 한 번만 venv 준비):
 

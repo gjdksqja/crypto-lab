@@ -11,6 +11,9 @@ public final class ReasonCode {
     public static final String ROUTE_TENANT_MISMATCH = "ROUTE_TENANT_MISMATCH"; // 403 경로의 회사와 사용자의 소속이 다름
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터
+    public static final String FORBIDDEN_ROLE = "FORBIDDEN_ROLE";       // 403 이 역할로는 쓸 수 없는 기능
+    public static final String SETTING_NOT_EDITABLE = "SETTING_NOT_EDITABLE"; // 400 바꿀 수 있는 설정이 아님
+    public static final String SETTING_CHANGED = "SETTING_CHANGED";     // 409 읽은 뒤에 다른 사람이 설정을 바꿈
     public static final String TENANT_BLOCKED = "TENANT_BLOCKED";       // 403 회사 긴급 차단 중
     public static final String RECORD_NOT_FOUND = "RECORD_NOT_FOUND";   // 404
     public static final String DOC_NO_CONFLICT = "DOC_NO_CONFLICT";     // 409 같은 회사에 같은 문서 번호가 있음

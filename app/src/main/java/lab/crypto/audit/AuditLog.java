@@ -53,7 +53,7 @@ public class AuditLog {
 
     /** 사용자 요청이 아닌 내부 작업의 기록. */
     public AuditEvent beginSystem(String action, String jobName, String tenantId) {
-        return new AuditEvent(this, instanceId, action, new Actor(jobName, tenantId)).system();
+        return new AuditEvent(this, instanceId, action, Actor.named(jobName, tenantId)).system();
     }
 
     /** 진행 중인 트랜잭션이 있으면 거기에 들어가고, 없으면 바로 확정된다. */

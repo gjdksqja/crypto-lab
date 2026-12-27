@@ -28,6 +28,22 @@ CREATE TABLE IF NOT EXISTS app_user (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 역할 (DESIGN.md 17.4절). MEMBER 는 문서만, OPERATOR 는 회사 설정만 다룬다. 앱 계정은 바꿀 수 없다
+ALTER TABLE app_user ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'MEMBER'
+    CONSTRAINT app_user_role CHECK (role IN ('MEMBER', 'OPERATOR'));
+
+-- 회사 설정. 앱은 허용된 칸 하나씩만 고친다. 앱이 모르는 칸이 들어 있을 수 있다
+CREATE TABLE IF NOT EXISTS tenant_setting (
+    tenant_id   TEXT PRIMARY KEY REFERENCES tenant (tenant_id),
+    settings    JSONB NOT NULL CHECK (jsonb_typeof(settings) = 'object'),
+    version     INT NOT NULL DEFAULT 1,       -- 고칠 때마다 1씩 오른다. 읽은 뒤에 바뀌었는지 확인하는 값
+    updated_by  TEXT NOT NULL DEFAULT 'migrate',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO tenant_setting (tenant_id, settings)
+SELECT tenant_id, '{"print_limit": 100, "retention_days": 365, "beta_viewer": {"enabled": true}}' FROM tenant
+ON CONFLICT (tenant_id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS dek (
     dek_id          UUID PRIMARY KEY,
     tenant_id       TEXT NOT NULL REFERENCES tenant (tenant_id),

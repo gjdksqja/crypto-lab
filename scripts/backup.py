@@ -17,6 +17,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Iterable
 
 import lab
 
@@ -29,7 +30,7 @@ RESTORE_BAO = "http://127.0.0.1:8300"
 RESTORE_APP = "http://127.0.0.1:8181"
 
 DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
-TABLES = ("tenant", "app_user", "dek", "record", "access_grant")  # audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
+TABLES = ("tenant", "app_user", "dek", "record", "access_grant", "tenant_setting")  # audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
 AUDIT_COUNT = "SELECT count(*) FROM audit_event;"
 
 # 복구 목표 (DESIGN.md 15.4절). 실습에서 정한 값이다
@@ -76,10 +77,10 @@ def bao_bytes(method: str, url: str, token: str, data: bytes | None = None) -> b
         return resp.read()
 
 
-def db_state(project: tuple[str, ...] = ()) -> dict[str, str]:
+def db_state(project: tuple[str, ...] = (), tables: Iterable[str] = TABLES) -> dict[str, str]:
     """표마다 '행 수:내용 해시'. 내용 자체는 남기지 않는다."""
     sql = " UNION ALL ".join(f"SELECT '{t}', count(*) || ':' || md5(coalesce(string_agg(x::text, E'\\n' ORDER BY x::text), '')) "
-                             f"FROM {t} x" for t in TABLES)
+                             f"FROM {t} x" for t in tables)
     return dict(line.split("|", 1) for line in lab.psql(sql + ";", project).splitlines())
 
 
@@ -157,11 +158,14 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     lab.create_db_accounts(RESTORE)
     compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
                   "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
+    # 백업 목록과의 비교는 표를 지금 모양으로 고치기 전에 한다. 고치면 칸이 늘어 예전 백업의 해시와 달라진다
+    manifest["restored_tables"] = db_state(RESTORE, manifest["tables"])
     # 예전 백업에 없는 표를 만들고, 덤프에 없는 DB 자체의 권한을 다시 적용한다.
-    # 승인 전에는 앱이 문서와 데이터 키를 저장할 수 없다. 조회 기록은 남겨야 하므로 감사 표에 추가하는 권한은 둔다
+    # 승인 전에는 앱이 문서, 데이터 키, 회사 설정을 바꿀 수 없다. 조회 기록은 남겨야 하므로 감사 표에 추가하는 권한은 둔다
     lab.psql("SET client_min_messages = warning;\n"
              + "\n".join((lab.PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
-             + "\nREVOKE INSERT ON record, dek FROM lab_app;\nREVOKE UPDATE (encrypt_count) ON dek FROM lab_app;", RESTORE)
+             + "\nREVOKE INSERT ON record, dek FROM lab_app;\nREVOKE UPDATE (encrypt_count) ON dek FROM lab_app;"
+             + "\nREVOKE UPDATE (settings, version, updated_by, updated_at) ON tenant_setting FROM lab_app;", RESTORE)
     audit_events = int(lab.psql(AUDIT_COUNT, RESTORE))
     if audit_events < manifest.get("audit_events", 0):  # 감사 표가 생기기 전의 백업에는 이 값이 없다
         raise RuntimeError(f"감사 기록이 모자랍니다: {audit_events}건 / {manifest['audit_events']}건 이상")
@@ -235,7 +239,7 @@ def compare(manifest: dict) -> dict:
     saved_at = sorted(datetime.fromtimestamp(float(r[2]), timezone.utc).isoformat(timespec="seconds") for r in after.values())
     seeds = json.loads((lab.RESULTS / "seed-manifest.json").read_text(encoding="utf-8"))
     return {
-        "tables_match_manifest": tables == manifest["tables"],
+        "tables_match_manifest": manifest["restored_tables"] == manifest["tables"],
         "tables_changed_since": [t for t in TABLES if tables[t] != original_tables[t]],
         "kek_rotated_since": [k for k, v in original_keks.items() if keks[k] != v],
         "missing_kek": [k for k, v in manifest["needed_kek_versions"].items() if keks.get(k, 0) < v],

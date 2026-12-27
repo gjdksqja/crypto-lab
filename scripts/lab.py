@@ -53,7 +53,10 @@ USERS = {  # actor_id -> tenant_id (가상 사용자)
     "bob": "tenant-b",
     "ben": "tenant-b",
     "carol": "tenant-c",
+    "olga": "tenant-a",
+    "oscar": "tenant-a",
 }
+OPERATORS = {"olga", "oscar"}  # 회사 설정만 다루는 운영자. 나머지는 문서만 다루는 일반 사용자
 
 INIT_FILE = SECRETS / "openbao-init.json"
 ADMIN_FILE = SECRETS / "kms-admin-token.json"
@@ -380,9 +383,9 @@ def users() -> None:
             keys[actor] = {"tenant_id": tenant, "api_key": secrets.token_urlsafe(32)}
         digest = hashlib.sha256(keys[actor]["api_key"].encode()).hexdigest()
         stmts.append(
-            "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256) "
-            f"VALUES ('{actor}', '{tenant}', '{digest}') "
-            "ON CONFLICT (actor_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, api_key_sha256 = EXCLUDED.api_key_sha256;"
+            "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256, role) "
+            f"VALUES ('{actor}', '{tenant}', '{digest}', '{'OPERATOR' if actor in OPERATORS else 'MEMBER'}') "
+            "ON CONFLICT (actor_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, api_key_sha256 = EXCLUDED.api_key_sha256, role = EXCLUDED.role;"
         )
     psql("\n".join(stmts))
     write_secret(API_KEYS, json.dumps(keys, indent=2))

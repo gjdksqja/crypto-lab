@@ -102,6 +102,14 @@ public class AuditEvent {
         fields.put("dek_cache", hit ? "hit" : "miss");
     }
 
+    /** 설정 변경의 이전 값과 새 값, 새 버전. */
+    public AuditEvent change(Object before, Object after, int version) {
+        fields.put("before", before);
+        fields.put("after", after);
+        fields.put("version", version);
+        return this;
+    }
+
     /** 저장하는 사이 키가 바뀌어 다시 암호화한 횟수. */
     public void dekRetries(int count) {
         fields.put("dek_retries", count);

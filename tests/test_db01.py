@@ -23,6 +23,10 @@ DENIED = {
     "데이터 키 삭제": "DELETE FROM dek WHERE false",
     "사용자 추가": "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256) VALUES ('x', 'tenant-a', 'x')",
     "사용자 회사 변경": "UPDATE app_user SET tenant_id = tenant_id WHERE false",
+    "사용자 역할 변경": "UPDATE app_user SET role = role WHERE false",
+    "회사 설정 추가": "INSERT INTO tenant_setting (tenant_id, settings) VALUES ('x', '{}')",
+    "회사 설정 삭제": "DELETE FROM tenant_setting WHERE false",
+    "설정의 회사 변경": "UPDATE tenant_setting SET tenant_id = tenant_id WHERE false",
     "회사 수정": "UPDATE tenant SET kek_name = kek_name WHERE false",
     "회사 차단 해제": "UPDATE tenant SET blocked_at = NULL, blocked_reason = NULL WHERE false",
     "예외 허가 추가": "INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, "
@@ -37,6 +41,7 @@ DENIED = {
 ALLOWED = {
     "문서 조회": "SELECT count(ct) FROM record",
     "데이터 키 조회": "SELECT count(wrapped_dek) FROM dek",
+    "회사 설정 수정": "UPDATE tenant_setting SET settings = settings, version = version WHERE false",
     "사용 횟수 수정": "UPDATE dek SET encrypt_count = encrypt_count WHERE false",
 }
 

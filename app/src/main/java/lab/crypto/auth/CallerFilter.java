@@ -22,6 +22,7 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -32,7 +33,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  *   <li>중계 서버를 거친 요청: 중계 서버의 신원 → 세션 → 경로의 회사와 사용자의 소속. API 키는 받지 않는다.</li>
  *   <li>직접 온 요청: API 키만 받는다. 세션 쿠키가 있어도 쓰지 않는다.</li>
  * </ul>
- * 이 필터는 "누구인가"만 확인한다. "이 문서를 봐도 되는가"는 RecordService 가 확인한다.
+ * 이 필터는 "누구인가"만 확인한다. 역할별로 쓸 수 있는 주소는 SecurityConfig 가, "이 문서를 봐도 되는가"는 RecordService 가 확인한다.
  */
 public class CallerFilter extends OncePerRequestFilter {
 
@@ -117,7 +118,8 @@ public class CallerFilter extends OncePerRequestFilter {
     /** 이 요청에만 쓰는 로그인 정보. 세션에 저장하는 것은 LoginController 뿐이다. */
     private static void authenticate(Actor actor) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor.actorId(), null, List.of()));
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor.actorId(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role()))));
         SecurityContextHolder.setContext(context);
     }
 

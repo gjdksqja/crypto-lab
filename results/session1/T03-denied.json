@@ -1,0 +1,140 @@
+{
+  "scenario_id": "T03-denied",
+  "title": "허용하지 않은 변경은 모두 거부되고 설정은 한 글자도 바뀌지 않는다",
+  "started_at": "2026-12-27T04:58:16.225699+00:00",
+  "steps": [
+    {
+      "step": "허용하지 않은 칸",
+      "http": 400,
+      "reason": "SETTING_NOT_EDITABLE",
+      "document_returned": false
+    },
+    {
+      "step": "앱이 모르는 칸",
+      "http": 400,
+      "reason": "SETTING_NOT_EDITABLE",
+      "document_returned": false
+    },
+    {
+      "step": "없는 칸 추가",
+      "http": 400,
+      "reason": "SETTING_NOT_EDITABLE",
+      "document_returned": false
+    },
+    {
+      "step": "범위 밖 (-1)",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "범위 밖 (10001)",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "소수",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "문자열",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "참/거짓",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "null",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "두 칸 한꺼번에",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "본문에 회사를 적음",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "버전 없음",
+      "http": 400,
+      "reason": "BAD_REQUEST",
+      "document_returned": false
+    },
+    {
+      "step": "다른 회사 경로",
+      "http": 403,
+      "reason": "ROUTE_TENANT_MISMATCH",
+      "document_returned": false
+    },
+    {
+      "step": "등록되지 않은 회사 경로",
+      "http": 404,
+      "reason": "ROUTE_NOT_FOUND",
+      "document_returned": false
+    },
+    {
+      "step": "일반 사용자가 설정 조회",
+      "http": 403,
+      "reason": "FORBIDDEN_ROLE",
+      "document_returned": false
+    },
+    {
+      "step": "일반 사용자가 설정 수정",
+      "http": 403,
+      "reason": "FORBIDDEN_ROLE",
+      "document_returned": false
+    },
+    {
+      "step": "운영자가 문서 조회",
+      "http": 403,
+      "reason": "FORBIDDEN_ROLE",
+      "document_returned": false
+    },
+    {
+      "step": "운영자가 문서 저장",
+      "http": 403,
+      "reason": "FORBIDDEN_ROLE",
+      "document_returned": false
+    },
+    {
+      "step": "운영자가 API 키로 직접 문서 조회",
+      "http": 403,
+      "reason": "FORBIDDEN_ROLE",
+      "document_returned": false
+    },
+    {
+      "step": "긴급 차단 중",
+      "http": 403,
+      "reason": "TENANT_BLOCKED",
+      "document_returned": false
+    },
+    {
+      "step": "거부한 뒤의 상태",
+      "settings_same": true,
+      "documents_same": true
+    },
+    {
+      "step": "역할 거부의 감사 기록",
+      "actor": "olga",
+      "action": "auth.role",
+      "result": "DENY",
+      "kms_ops": []
+    }
+  ],
+  "finished_at": "2026-12-27T04:58:19.072724+00:00"
+}

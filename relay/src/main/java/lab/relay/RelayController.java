@@ -58,7 +58,7 @@ public class RelayController {
         return Map.of("status", "UP");
     }
 
-    @RequestMapping(path = "/{route}/**", method = {RequestMethod.GET, RequestMethod.POST})
+    @RequestMapping(path = "/{route}/**", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PATCH})
     public ResponseEntity<byte[]> forward(@PathVariable String route, HttpServletRequest request)
             throws IOException, InterruptedException {
         String tenant = props.routes().get(route);

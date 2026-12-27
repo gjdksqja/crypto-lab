@@ -56,14 +56,17 @@ public class LoginController {
     public record LoginRequest(String idToken) {
     }
 
+    public record LoginResult(String actorId, String tenantId) {
+    }
+
     @PostMapping(CallerFilter.LOGIN)
-    public Actor login(@RequestHeader(CallerFilter.TENANT) String routeTenant, @RequestBody LoginRequest body,
+    public LoginResult login(@RequestHeader(CallerFilter.TENANT) String routeTenant, @RequestBody LoginRequest body,
             HttpServletRequest request, HttpServletResponse response) {
         Actor actor;
         AuditEvent ev = audit.begin("auth.login", null);
         try {
             Verified token = tokens.verify(body.idToken());        // 서명, 발급한 곳, 받을 곳, 유효기간
-            ev.actor(new Actor(token.actorId(), null));
+            ev.actor(Actor.named(token.actorId(), null));
             useOnce(token);
             actor = accounts.byId(token.actorId())
                     .filter(a -> a.tenantId().equals(routeTenant)) // 없는 사용자도 같은 응답이라 가입 여부가 드러나지 않는다
@@ -80,7 +83,7 @@ public class LoginController {
             ev.emit(); // 로그인을 기록하지 못하면 여기서 예외가 나고 세션을 만들지 않는다
         }
         startSession(actor, request, response);
-        return actor;
+        return new LoginResult(actor.actorId(), actor.tenantId());
     }
 
     @PostMapping("/auth/logout")
@@ -102,7 +105,7 @@ public class LoginController {
         }
     }
 
-    /** 세션에는 사용자 ID 만 넣는다. 회사와 예외 허가는 요청마다 DB 에서 다시 확인한다. */
+    /** 세션에는 사용자 ID 만 넣는다. 회사, 역할, 예외 허가는 요청마다 DB 에서 다시 확인한다. */
     private void startSession(Actor actor, HttpServletRequest request, HttpServletResponse response) {
         HttpSession old = request.getSession(false);
         if (old != null) { // 로그인 전부터 있던 세션 번호를 이어 쓰지 않는다

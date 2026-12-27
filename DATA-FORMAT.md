@@ -73,9 +73,10 @@
 | actor_id | TEXT PK | `alice` |
 | tenant_id | TEXT FK | `tenant-a` |
 | api_key_sha256 | TEXT UNIQUE | `edccb5d8e716…` (64자 hex, 키 원문 아님) |
+| role | TEXT | `MEMBER`(문서만) 또는 `OPERATOR`(회사 설정만) |
 | created_at | TIMESTAMPTZ | |
 
-가상 사용자: `alice`, `amy` (tenant-a) / `bob`, `ben` (tenant-b)
+가상 사용자: `alice`, `amy` (tenant-a) / `bob`, `ben` (tenant-b) / `carol` (tenant-c). 운영자: `olga`, `oscar` (tenant-a)
 
 ### `dek` — 회사별 DEK 세대
 
@@ -114,6 +115,10 @@
 ### `access_grant` — 다른 회사 자료를 읽을 수 있는 예외 허가
 
 칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 앱 계정은 조회만 할 수 있다.
+
+### `tenant_setting` — 회사 설정
+
+`settings`(JSONB), `version`, `updated_by`, `updated_at`. 앱은 `print_limit`만 바꿀 수 있고, 모르는 칸은 건드리지도 응답에 넣지도 않는다. 규칙은 [DESIGN.md 17.4절](DESIGN.md).
 
 ### `spring_session`, `spring_session_attributes` — 로그인 세션
 
@@ -193,6 +198,13 @@ POST /route-T1/auth/logout                  → 204
 
 중계 서버가 앱에 전달하는 헤더는 `Content-Type`, `Cookie`(`LAB_SESSION`만), 직접 붙이는 `X-Lab-Relay-Key`와 `X-Lab-Tenant`뿐이다.
 
+회사 설정 (운영자만):
+
+```http
+GET   /route-T1/api/settings   → 200 {"tenant_id": "tenant-a", "version": 7, "settings": {"print_limit": 100, "retention_days": 365}}
+PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} → 200 (바뀐 설정, version 8)
+```
+
 본인확인 결과(ID 토큰, RS256 서명)의 내용:
 
 | 항목 | 뜻 |
@@ -227,6 +239,9 @@ POST /route-T1/auth/logout                  → 204
 | 401 | UNTRUSTED_RELAY | 중계 서버임을 증명하지 못함 |
 | 401 | LOGIN_TOKEN_INVALID, LOGIN_TOKEN_EXPIRED, LOGIN_TOKEN_USED | 본인확인 결과가 틀림, 만료됨, 이미 씀 |
 | 403 | ROUTE_TENANT_MISMATCH | 경로의 회사와 사용자의 소속이 다름, 등록되지 않은 사용자 |
+| 403 | FORBIDDEN_ROLE | 이 역할로는 쓸 수 없는 기능 (운영자의 문서 조회, 일반 사용자의 설정 조회 등) |
+| 400 | SETTING_NOT_EDITABLE | 바꿀 수 있는 설정이 아님 |
+| 409 | SETTING_CHANGED | 읽은 뒤에 다른 사람이 설정을 바꿈. 다시 읽고 고친다 |
 | 404, 413, 502 | ROUTE_NOT_FOUND, BODY_TOO_LARGE, UPSTREAM_UNAVAILABLE | 중계 서버가 앱에 보내지 않고 거부함 (`request_id` 없음) |
 | 403 | FORBIDDEN_TENANT | 다른 회사 레코드, 유효한 예외 허가 없음 (문서가 없는 경우도 같은 응답) |
 | 404 | RECORD_NOT_FOUND | 없는 record_id, 내 회사에 없는 doc_no (※ record_id 조회는 다른 회사 레코드에 403을 주므로 존재 여부가 드러남 — 남은 문제) |
@@ -259,7 +274,8 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 
 | 필드 | 의미 |
 |---|---|
-| action | `record.create`, `record.read`, `auth.login`, `auth.logout`. 누구인지 확인하지 못해 거부한 요청은 `auth.api_key`(직접), `auth.relay`(중계 서버) |
+| action | `record.create`, `record.read`, `auth.login`, `auth.logout`, `setting.change`. 역할 때문에 거부한 요청은 `auth.role`, 누구인지 확인하지 못해 거부한 요청은 `auth.api_key`(직접), `auth.relay`(중계 서버) |
+| before, after, version | 설정 변경의 이전 값, 새 값, 새 버전 |
 | via | 중계 서버를 거쳤으면 `relay:<회사>`. 직접 온 요청에는 없다 |
 | result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
 | target_tenant_id, grant_id | 다른 회사 자료를 요청한 경우의 대상 회사와 허용 근거. `tenant_id`는 요청한 사람의 회사 |
