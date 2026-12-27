@@ -128,6 +128,14 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 
 `token_id`(결과의 `jti`)와 만료 시각만 있다. 만료되고 1시간이 지나면 지운다.
 
+### `login_ticket`, `otp_enroll_code` — 대기표, OTP 등록 번호
+
+둘 다 원문의 SHA-256 해시, 사용자, 만료 시각만 있다. 대기표는 로그인에 성공하면 지우고, 등록 번호는 `used_at`에 쓴 시각을 남긴다. 앱은 등록 번호를 만들 수 없다.
+
+### `otp_credential` — 등록한 OTP
+
+`wrapped_secret`은 비밀 값 20바이트를 OpenBao의 `auth-otp-kek`로 직접 잠근 값이다(`vault:v1:…`). `last_step`은 마지막으로 성공한 30초 구간의 번호(1970년부터의 초 ÷ 30)이고, 이보다 뒤의 숫자만 받는다. 상태는 `PENDING`(확인 전, 10분), `ACTIVE`, `REVOKED`다.
+
 ### `audit_event` — 업무 감사 기록
 
 앱 계정은 추가만, `lab_audit` 계정은 읽기만 할 수 있다. 내용은 6절.
@@ -166,6 +174,8 @@ vault:v1:<base64( OpenBao 내부 nonce ‖ 암호화된 32바이트 DEK ‖ tag 
 [4B 길이][ dek_id      ASCII ]   UUID 36자
 ```
 
+OTP 비밀 값의 추가 인증 데이터는 `"crypto-lab/otp"`, `actor_id`, `credential_id`를 같은 방법(길이 4바이트 + 내용)으로 이어 붙인다.
+
 길이 접두사(빅엔디언 4바이트) 덕분에 `("ab","c")`와 `("a","bc")`가 같은 바이트열이 되지 않는다. AAD는 DB에 저장하지 않고, 읽을 때 행의 값으로 다시 만든다. 그래서 행의 값이나 암호문 위치가 바뀌면 복호화가 실패한다.
 
 ---
@@ -190,7 +200,15 @@ Content-Type: application/json
 
 ```http
 POST /route-T1/auth/login
-{"id_token": "<머리.내용.서명>"}            → 200 {"actor_id", "tenant_id"} + 쿠키 LAB_SESSION
+{"id_token": "<머리.내용.서명>"}            → 200 {"ticket"}   대기표. 아직 로그인된 것이 아니다 (5분)
+
+POST /route-T1/auth/otp
+{"ticket": "...", "code": "123456"}        → 200 {"actor_id", "tenant_id"} + 쿠키 LAB_SESSION
+
+POST /route-T1/auth/otp/enroll
+{"ticket": "...", "enroll_code": "..."}    → 200 {"otpauth_uri"}   비밀 값이 들어 있다. 이때 한 번만 준다
+POST /route-T1/auth/otp/confirm
+{"ticket": "...", "code": "123456"}        → 204   이때부터 로그인할 수 있다
 
 GET  /route-T1/api/records/by-doc-no/D7     → 앱의 /api/records/by-doc-no/D7 과 같은 응답
 POST /route-T1/auth/logout                  → 204
@@ -238,6 +256,12 @@ PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} �
 | 401 | UNAUTHENTICATED | API 키 없음/불일치, 세션 없음/만료 |
 | 401 | UNTRUSTED_RELAY | 중계 서버임을 증명하지 못함 |
 | 401 | LOGIN_TOKEN_INVALID, LOGIN_TOKEN_EXPIRED, LOGIN_TOKEN_USED | 본인확인 결과가 틀림, 만료됨, 이미 씀 |
+| 401 | LOGIN_TICKET_INVALID | 대기표가 없거나 틀림, 만료됨, 이미 로그인에 씀 |
+| 401 | OTP_INVALID, OTP_USED | 숫자가 틀림, 이미 쓴 숫자 |
+| 429 | OTP_LOCKED | 5번 이어서 틀려 15분 동안 막힘 |
+| 403 | OTP_NOT_ENROLLED | 확인까지 끝난 OTP 등록이 없음 |
+| 403 | ENROLL_CODE_INVALID | 등록 번호가 없거나 틀림, 남의 것, 만료됨, 이미 씀 |
+| 409 | OTP_ALREADY_ENROLLED | 이미 등록함 |
 | 403 | ROUTE_TENANT_MISMATCH | 경로의 회사와 사용자의 소속이 다름, 등록되지 않은 사용자 |
 | 403 | FORBIDDEN_ROLE | 이 역할로는 쓸 수 없는 기능 (운영자의 문서 조회, 일반 사용자의 설정 조회 등) |
 | 400 | SETTING_NOT_EDITABLE | 바꿀 수 있는 설정이 아님 |
@@ -253,7 +277,7 @@ PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} �
 | 403 | TENANT_BLOCKED | 회사 긴급 차단 중 |
 | 503 | DEK_SWITCHING | 저장하는 동안 키가 계속 바뀌어 재시도 3번을 넘김 |
 | 503 | AUDIT_UNAVAILABLE | 감사 기록을 저장하지 못해 조회나 저장을 막음 |
-| 503 | SESSION_UNAVAILABLE | 로그인 세션을 저장하지 못함. 같은 본인확인 결과로 다시 시도할 수 있다 |
+| 503 | SESSION_UNAVAILABLE | 로그인 세션을 저장하지 못함. 같은 대기표와 숫자로 다시 시도할 수 있다 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 

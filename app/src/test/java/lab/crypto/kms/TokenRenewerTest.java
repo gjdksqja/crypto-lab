@@ -29,6 +29,16 @@ class TokenRenewerTest {
         }
 
         @Override
+        public String seal(String keyName, byte[] secret, byte[] aad) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public byte[] open(String keyName, String sealed, byte[] aad) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<Duration> renewToken() {
             calls++;
             if (down) {

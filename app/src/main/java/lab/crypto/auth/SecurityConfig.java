@@ -53,7 +53,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
-                        .requestMatchers(HttpMethod.POST, CallerFilter.LOGIN).permitAll()
+                        .requestMatchers(HttpMethod.POST, CallerFilter.BEFORE_SESSION).permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/logout").authenticated()
                         .requestMatchers("/api/records/**", "/api/records", "/api/tenants/**").hasRole(Role.MEMBER.name())
                         .requestMatchers("/api/settings").hasRole(Role.OPERATOR.name())

@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차 OTP는 등록과 로그인(O01)까지 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -30,7 +30,7 @@ C:\dev\crypto-lab
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
 │  └─ policies/
-│     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt 만
+│     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt, OTP 전용 키로 잠그고 풀기만
 │     ├─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
 │     └─ backup.hcl                 # 백업 정책: 스냅샷만
 ├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
@@ -55,7 +55,11 @@ C:\dev\crypto-lab
 │     ├─ auth/SecurityConfig.java   # Spring Security 필터 순서와 주소별 규칙
 │     ├─ auth/CallerFilter.java     # ★ 누가 보냈는지 확인: 중계 서버 + 세션, 또는 API 키
 │     ├─ auth/IdTokenVerifier.java  # ★ 본인확인 결과의 서명, 발급한 곳, 받을 곳, 유효기간 검사
-│     ├─ auth/LoginController.java  # ★ 로그인(한 번만 쓰기, 소속 확인, 세션과 감사 기록을 한 트랜잭션으로), 로그아웃
+│     ├─ auth/LoginController.java  # ★ 두 단계 로그인(본인확인 → 대기표 → OTP 숫자 → 세션), 로그아웃
+│     ├─ auth/LoginTickets.java     # ★ 대기표: 만들기, 주인 확인, 한 번만 쓰기
+│     ├─ auth/OtpCredentials.java   # ★ OTP 저장과 숫자 확인: 틀린 횟수 제한, 쓴 숫자 막기
+│     ├─ auth/OtpEnrollController.java  # OTP 등록과 확인
+│     ├─ auth/Totp.java             # OTP 숫자 계산 (RFC 6238, java-otp)
 │     ├─ setting/SettingService.java  # ★ 회사 설정 한 칸 수정 (낙관적 락, 감사 기록과 한 트랜잭션)
 │     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음
 │     └─ web/                       # 오류 응답, request_id, reason_code
@@ -63,7 +67,7 @@ C:\dev\crypto-lab
 │     └─ application.properties
 │  └─ src/test/java/.../AesGcmTest.java  # 단위 테스트 (빌드 시 실행)
 ├─ tests/test_session1.py           # 1회차 시나리오 (T1-01 ~ T1-06, ENV-01)
-├─ tests/idp.py                     # 본인확인 기관 모사: 결과에 서명
+├─ tests/idp.py                     # 본인확인 기관과 휴대폰 OTP 앱 모사
 ├─ results/session1/                # 비민감 증거 (최신 + runs/<실행시각>/)
 └─ reference/                       # 기준 문서 원본 (수정하지 않음)
 

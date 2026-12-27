@@ -9,3 +9,12 @@ path "transit/datakey/plaintext/tenant-*" {
 path "transit/decrypt/tenant-*" {
   capabilities = ["update"]
 }
+
+# OTP 비밀 값은 업무 문서와 다른 키로 직접 잠근다. 잠그고 풀 수만 있다
+path "transit/encrypt/auth-otp-kek" {
+  capabilities = ["update"]
+}
+
+path "transit/decrypt/auth-otp-kek" {
+  capabilities = ["update"]
+}

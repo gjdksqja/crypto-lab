@@ -33,6 +33,12 @@ DENIED = {
                  "reason, granted_by, expires_at) VALUES ('alice', 'tenant-b', 'READ', 'contact', 'ONE', 'x', "
                  "'x', 'x', now() + interval '1 hour')",
     "예외 허가 연장": "UPDATE access_grant SET expires_at = expires_at WHERE false",
+    "OTP 등록 번호 만들기": "INSERT INTO otp_enroll_code (code_sha256, actor_id, expires_at) VALUES ('x', 'alice', now())",
+    "OTP 등록 번호의 주인 변경": "UPDATE otp_enroll_code SET actor_id = actor_id WHERE false",
+    "잠긴 OTP 비밀 값 수정": "UPDATE otp_credential SET wrapped_secret = wrapped_secret WHERE false",
+    "OTP 등록의 주인 변경": "UPDATE otp_credential SET actor_id = actor_id WHERE false",
+    "OTP 등록 삭제": "DELETE FROM otp_credential WHERE false",
+    "대기표 연장": "UPDATE login_ticket SET expires_at = expires_at WHERE false",
     "계정 생성": "CREATE ROLE made_by_app",
     "관리자로 전환": "SET ROLE lab",
     "서버 파일 읽기": "SELECT pg_read_file('PG_VERSION')",

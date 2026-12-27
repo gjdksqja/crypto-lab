@@ -23,6 +23,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-session-jdbc'
     implementation 'org.springframework.security:spring-security-oauth2-jose' // ID 토큰(JWT) 서명 검사
+    implementation 'com.eatthepath:java-otp:1.0.0' // OTP 숫자 계산 (RFC 6238)
+    implementation 'commons-codec:commons-codec'  // 등록 정보의 Base32
     runtimeOnly 'org.postgresql:postgresql'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

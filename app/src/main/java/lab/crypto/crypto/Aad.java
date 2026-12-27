@@ -16,6 +16,7 @@ import java.util.UUID;
  */
 public final class Aad {
 
+    private static final byte[] OTP_LABEL = "crypto-lab/otp".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LABEL = "crypto-lab/aad".getBytes(StandardCharsets.US_ASCII);
 
     private Aad() {
@@ -32,6 +33,15 @@ public final class Aad {
         putField(out, fieldName.getBytes(StandardCharsets.UTF_8));
         putField(out, recordId.toString().getBytes(StandardCharsets.US_ASCII));
         putField(out, dekId.toString().getBytes(StandardCharsets.US_ASCII));
+        return out.toByteArray();
+    }
+
+    /** OTP 비밀 값을 사용자와 credential_id 에 묶는다. 다른 사람의 행으로 옮기면 OpenBao 가 풀어 주지 않는다. */
+    public static byte[] otp(String actorId, UUID credentialId) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(96);
+        putField(out, OTP_LABEL);
+        putField(out, actorId.getBytes(StandardCharsets.UTF_8));
+        putField(out, credentialId.toString().getBytes(StandardCharsets.US_ASCII));
         return out.toByteArray();
     }
 

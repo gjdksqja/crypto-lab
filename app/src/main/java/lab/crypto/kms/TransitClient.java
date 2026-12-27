@@ -29,9 +29,10 @@ import org.springframework.web.client.RestClientResponseException;
  * <ul>
  *   <li>DEK 발급: POST /v1/transit/datakey/plaintext/:kek → 평문 DEK(base64) + wrapped DEK("vault:vN:...")</li>
  *   <li>DEK 풀기: POST /v1/transit/decrypt/:kek  {ciphertext: wrapped} → 평문 DEK(base64)</li>
+ *   <li>OTP 비밀 값: POST /v1/transit/encrypt|decrypt/auth-otp-kek, associated_data 로 사용자와 credential_id 를 묶는다</li>
  * </ul>
  *
- * 앱 토큰으로는 이 두 경로와 자기 토큰의 연장만 할 수 있다. 응답 본문·토큰은 로그에 남기지 않는다.
+ * 앱 토큰으로는 이 경로들과 자기 토큰의 연장만 할 수 있다. 응답 본문·토큰은 로그에 남기지 않는다.
  *
  * <p>지금 처리하는 요청 번호를 X-Request-Id 로 함께 보낸다. OpenBao 감사 기록과 업무 감사 기록을 이 번호로 잇는다.
  */
@@ -67,6 +68,19 @@ public class TransitClient implements Kms {
     public byte[] unwrap(String kekName, String wrappedDek) {
         Map<String, Object> data = post("/transit/decrypt/{kek}", kekName, Map.of("ciphertext", wrappedDek));
         return decodeKey(string(data, "plaintext"));
+    }
+
+    @Override
+    public String seal(String keyName, byte[] secret, byte[] aad) {
+        Base64.Encoder base64 = Base64.getEncoder();
+        return string(post("/transit/encrypt/{kek}", keyName,
+                Map.of("plaintext", base64.encodeToString(secret), "associated_data", base64.encodeToString(aad))), "ciphertext");
+    }
+
+    @Override
+    public byte[] open(String keyName, String sealed, byte[] aad) {
+        return Base64.getDecoder().decode(string(post("/transit/decrypt/{kek}", keyName,
+                Map.of("ciphertext", sealed, "associated_data", Base64.getEncoder().encodeToString(aad))), "plaintext"));
     }
 
     @Override

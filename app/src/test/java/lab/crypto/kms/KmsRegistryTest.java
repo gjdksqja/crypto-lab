@@ -28,6 +28,16 @@ class KmsRegistryTest {
             public byte[] unwrap(String kekName, String wrappedDek) {
                 return new byte[] {(byte) marker};
             }
+
+            @Override
+            public String seal(String keyName, byte[] secret, byte[] aad) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public byte[] open(String keyName, String sealed, byte[] aad) {
+                throw new UnsupportedOperationException();
+            }
         };
     }
 

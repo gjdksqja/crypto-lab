@@ -1,0 +1,89 @@
+{
+  "scenario_id": "O01-guard",
+  "title": "중계 서버를 거치지 않았거나, 키 서버에 닿지 않거나, 계속 틀리면 로그인되지 않는다",
+  "started_at": "2026-12-27T12:06:18.041043+00:00",
+  "steps": [
+    {
+      "step": "앱에 직접",
+      "results": {
+        "": [
+          401,
+          "UNTRUSTED_RELAY"
+        ],
+        "/enroll": [
+          401,
+          "UNTRUSTED_RELAY"
+        ],
+        "/confirm": [
+          401,
+          "UNTRUSTED_RELAY"
+        ]
+      }
+    },
+    {
+      "step": "OpenBao 에 연결할 수 없는 서버로 6번",
+      "results": [
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ],
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ],
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ],
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ],
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ],
+        [
+          503,
+          "KMS_UNAVAILABLE"
+        ]
+      ],
+      "failed_count": "0"
+    },
+    {
+      "step": "틀린 숫자 5번 → 맞는 숫자 → 막힌 시간이 지난 뒤",
+      "wrong": [
+        [
+          401,
+          "OTP_INVALID"
+        ],
+        [
+          401,
+          "OTP_INVALID"
+        ],
+        [
+          401,
+          "OTP_INVALID"
+        ],
+        [
+          401,
+          "OTP_INVALID"
+        ],
+        [
+          401,
+          "OTP_INVALID"
+        ]
+      ],
+      "right": [
+        429,
+        "OTP_LOCKED"
+      ],
+      "after_lock": [
+        200,
+        null
+      ],
+      "new_sessions": 1
+    }
+  ],
+  "finished_at": "2026-12-27T12:06:24.122168+00:00"
+}

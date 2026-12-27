@@ -8,6 +8,13 @@ public final class ReasonCode {
     public static final String LOGIN_TOKEN_INVALID = "LOGIN_TOKEN_INVALID"; // 401 본인확인 결과의 서명, 발급한 곳, 받을 곳, 형식이 틀림
     public static final String LOGIN_TOKEN_EXPIRED = "LOGIN_TOKEN_EXPIRED"; // 401 본인확인 결과가 만료됨
     public static final String LOGIN_TOKEN_USED = "LOGIN_TOKEN_USED";   // 401 이미 쓴 본인확인 결과
+    public static final String LOGIN_TICKET_INVALID = "LOGIN_TICKET_INVALID"; // 401 대기표가 없거나 틀림, 만료됨, 이미 씀
+    public static final String OTP_INVALID = "OTP_INVALID";             // 401 OTP 숫자가 틀림
+    public static final String OTP_USED = "OTP_USED";                   // 401 이미 쓴 OTP 숫자
+    public static final String OTP_LOCKED = "OTP_LOCKED";               // 429 여러 번 틀려 잠시 막힘
+    public static final String OTP_NOT_ENROLLED = "OTP_NOT_ENROLLED";   // 403 확인까지 끝난 OTP 등록이 없음
+    public static final String OTP_ALREADY_ENROLLED = "OTP_ALREADY_ENROLLED"; // 409 이미 등록함
+    public static final String ENROLL_CODE_INVALID = "ENROLL_CODE_INVALID"; // 403 등록 번호가 없거나 남의 것, 만료됨, 이미 씀
     public static final String ROUTE_TENANT_MISMATCH = "ROUTE_TENANT_MISMATCH"; // 403 경로의 회사와 사용자의 소속이 다름
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터

@@ -1,7 +1,7 @@
 {
   "scenario_id": "T02-replay",
   "title": "같은 본인확인 결과는 한 번만 쓸 수 있다",
-  "started_at": "2026-12-27T08:51:44.662049+00:00",
+  "started_at": "2026-12-27T12:07:16.358695+00:00",
   "steps": [
     {
       "step": "같은 결과를 다시 보냄",
@@ -11,7 +11,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_USED"
         ]
@@ -25,7 +25,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "ROUTE_TENANT_MISMATCH"
         ]
@@ -39,7 +39,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_USED"
         ]
@@ -92,5 +92,5 @@
       "new_sessions": 1
     }
   ],
-  "finished_at": "2026-12-27T08:51:47.838239+00:00"
+  "finished_at": "2026-12-27T12:07:20.763667+00:00"
 }

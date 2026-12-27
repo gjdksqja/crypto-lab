@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 import lab
 from conftest import RUN_ID
-from idp import Reply, audit_rows, call, id_token, login, private_key, rs256, sessions
+from idp import Reply, audit_rows, call, enter, fresh_code, id_token, identify, login, private_key, rs256, sessions
 
 DOC = f"T02-{RUN_ID}"
 
@@ -157,27 +157,28 @@ def test_t02_login_is_all_or_nothing(evidence):
     request_ids, before_all = [], sessions()
     results = {}
     for name, table in broken.items():
-        before, token = sessions(), id_token("alice")
+        before, ticket, code = sessions(), identify(id_token("alice")).body["ticket"], fresh_code("alice")
         lab.psql(f"REVOKE INSERT ON {table} FROM lab_app;")
         try:
-            failed = login(token, cookie=old)
+            failed = enter(ticket, code, cookie=old)
         finally:
             lab.psql(f"GRANT INSERT ON {table} TO lab_app;")
         rows = [[e["result"], e["reason_code"]] for e in audit_rows(failed.request_id) if e["action"] == "auth.login"]
         unchanged = sessions() == before
         old_works = alive(old)
-        retry = login(token)  # 다시 쓸 수 있게 된 뒤, 같은 본인확인 결과로
+        counted = lab.psql("SELECT failed_count FROM otp_credential WHERE actor_id = 'alice' AND status = 'ACTIVE';")
+        retry = enter(ticket, code)  # 다시 쓸 수 있게 된 뒤, 같은 대기표와 숫자로
         request_ids += [failed.request_id, retry.request_id]
-        results[name] = (failed.status, failed.reason, failed.set_cookie, unchanged, old_works, rows, retry.status)
+        results[name] = (failed.status, failed.reason, failed.set_cookie, unchanged, old_works, rows, counted, retry.status)
         evidence.step(f"{name}에 쓸 수 없을 때 로그인", http=failed.status, reason=failed.reason, cookie_issued=failed.set_cookie is not None,
-                      sessions_unchanged=unchanged, old_session_works=old_works, audit=rows, retry_http=retry.status)
+                      sessions_unchanged=unchanged, old_session_works=old_works, audit=rows, counted_as_wrong=counted, retry_http=retry.status)
 
     allowed = sum(e["action"] == "auth.login" and e["result"] == "ALLOW" for r in request_ids for e in audit_rows(r))
     created = len(sessions() - before_all)
     evidence.step("성공으로 기록된 로그인 수와 새 세션 수", allowed=allowed, new_sessions=created)
-    session_down = (503, "SESSION_UNAVAILABLE", None, True, True, [["ERROR", "SESSION_UNAVAILABLE"]], 200)
+    session_down = (503, "SESSION_UNAVAILABLE", None, True, True, [["ERROR", "SESSION_UNAVAILABLE"]], "0", 200)
     assert results == {"세션 표": session_down, "세션 내용 표": session_down,
-                       "감사 표": (503, "AUDIT_UNAVAILABLE", None, True, True, [], 200)}
+                       "감사 표": (503, "AUDIT_UNAVAILABLE", None, True, True, [], "0", 200)}
     assert allowed == created == 3
 
     again = login(id_token("alice"), cookie=old)  # 성공하면 전에 쓰던 세션은 끝난다

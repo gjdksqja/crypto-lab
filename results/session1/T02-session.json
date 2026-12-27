@@ -1,7 +1,7 @@
 {
   "scenario_id": "T02-session",
   "title": "로그인 성공 기록과 세션은 함께 저장되거나 함께 취소된다",
-  "started_at": "2026-12-27T08:51:50.134739+00:00",
+  "started_at": "2026-12-27T12:07:23.809135+00:00",
   "steps": [
     {
       "step": "세션 표에 쓸 수 없을 때 로그인",
@@ -16,6 +16,7 @@
           "SESSION_UNAVAILABLE"
         ]
       ],
+      "counted_as_wrong": "0",
       "retry_http": 200
     },
     {
@@ -31,6 +32,7 @@
           "SESSION_UNAVAILABLE"
         ]
       ],
+      "counted_as_wrong": "0",
       "retry_http": 200
     },
     {
@@ -41,6 +43,7 @@
       "sessions_unchanged": true,
       "old_session_works": true,
       "audit": [],
+      "counted_as_wrong": "0",
       "retry_http": 200
     },
     {
@@ -55,5 +58,5 @@
       "new_session_works": true
     }
   ],
-  "finished_at": "2026-12-27T08:51:56.364752+00:00"
+  "finished_at": "2026-12-27T12:07:33.520020+00:00"
 }

@@ -1,7 +1,7 @@
 {
   "scenario_id": "T02",
   "title": "로그인 요건을 하나씩 틀리게 하면 세션이 만들어지지 않는다",
-  "started_at": "2026-12-27T08:51:30.993176+00:00",
+  "started_at": "2026-12-27T12:07:00.406333+00:00",
   "steps": [
     {
       "step": "서비스 신원: 중계 서버를 거치지 않음",
@@ -39,7 +39,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -53,7 +53,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -67,7 +67,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -81,7 +81,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -95,7 +95,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -109,7 +109,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -123,7 +123,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -137,7 +137,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -151,7 +151,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_INVALID"
         ]
@@ -165,7 +165,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "LOGIN_TOKEN_EXPIRED"
         ]
@@ -179,7 +179,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "ROUTE_TENANT_MISMATCH"
         ]
@@ -193,7 +193,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "ROUTE_TENANT_MISMATCH"
         ]
@@ -207,7 +207,7 @@
       "cookie_issued": false,
       "audit": [
         [
-          "auth.login",
+          "auth.identity",
           "DENY",
           "TENANT_BLOCKED"
         ]
@@ -222,5 +222,5 @@
       "new_sessions": 2
     }
   ],
-  "finished_at": "2026-12-27T08:51:44.661003+00:00"
+  "finished_at": "2026-12-27T12:07:16.356455+00:00"
 }

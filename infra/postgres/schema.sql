@@ -138,6 +138,39 @@ CREATE TABLE IF NOT EXISTS used_login_token (
     expires_at  TIMESTAMPTZ NOT NULL
 );
 
+-- 본인확인을 통과한 사람에게 주는 대기표 (DESIGN.md 19.1절). 원문은 저장하지 않는다. OTP 숫자까지 맞으면 지우고 세션을 만든다
+CREATE TABLE IF NOT EXISTS login_ticket (
+    ticket_sha256  TEXT PRIMARY KEY,
+    actor_id       TEXT NOT NULL REFERENCES app_user (actor_id),
+    expires_at     TIMESTAMPTZ NOT NULL
+);
+
+-- OTP 등록 번호 (DESIGN.md 19.2절). 관리자가 만들어 사용자에게 준다. 앱은 확인하고 썼다고 표시할 수만 있다
+CREATE TABLE IF NOT EXISTS otp_enroll_code (
+    code_sha256  TEXT PRIMARY KEY,
+    actor_id     TEXT NOT NULL REFERENCES app_user (actor_id),
+    expires_at   TIMESTAMPTZ NOT NULL,
+    used_at      TIMESTAMPTZ
+);
+
+-- 등록한 OTP. 비밀 값은 OpenBao 의 auth-otp-kek 로 잠겨 있고, 다른 행으로 옮기면 풀리지 않는다 (DESIGN.md 19.5절)
+CREATE TABLE IF NOT EXISTS otp_credential (
+    credential_id   UUID PRIMARY KEY,         -- 등록할 때마다 새로 만드는 식별자. 잠글 때 사용자와 함께 묶는다
+    actor_id        TEXT NOT NULL REFERENCES app_user (actor_id),
+    status          TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'ACTIVE', 'REVOKED')),
+    kms_id          TEXT NOT NULL,
+    kek_name        TEXT NOT NULL,
+    wrapped_secret  TEXT NOT NULL,
+    last_step       BIGINT NOT NULL DEFAULT 0, -- 마지막으로 성공한 30초 구간의 번호. 이보다 뒤의 숫자만 받는다
+    failed_count    INT NOT NULL DEFAULT 0,
+    locked_until    TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    confirmed_at    TIMESTAMPTZ
+);
+-- 사용자마다 쓰는 등록과 확인을 기다리는 등록은 하나씩
+CREATE UNIQUE INDEX IF NOT EXISTS otp_one_active ON otp_credential (actor_id) WHERE status = 'ACTIVE';
+CREATE UNIQUE INDEX IF NOT EXISTS otp_one_pending ON otp_credential (actor_id) WHERE status = 'PENDING';
+
 -- 로그인 세션. Spring Session 이 정한 표 모양 그대로다 (org/springframework/session/jdbc/schema-postgresql.sql)
 CREATE TABLE IF NOT EXISTS spring_session (
     primary_id             CHAR(36) NOT NULL,

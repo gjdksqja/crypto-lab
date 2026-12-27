@@ -13,7 +13,7 @@ from typing import Callable, Iterable, NamedTuple
 import lab
 
 KMS_LOG = "/openbao/logs/audit.log"
-KEY_USE = ("transit/decrypt/", "transit/datakey/")  # 데이터 키를 풀거나 새로 받는 경로
+KEY_USE = ("transit/decrypt/", "transit/datakey/", "transit/encrypt/")  # 데이터 키나 OTP 비밀 값을 풀고, 새로 받고, 잠그는 경로
 RECHECK = "cache-recheck:"
 
 
@@ -51,18 +51,19 @@ def match(hours: float) -> dict:
     recent = [c for c in calls if c.at >= since]
     rows = [r.split("|") for r in lab.psql(
         "SELECT extract(epoch FROM at), coalesce(request_id::text, ''), coalesce(detail->>'dek_cache', '-'), "
-        "jsonb_array_length(detail->'kms_ops') FROM audit_event "
+        "jsonb_array_length(detail->'kms_ops'), action FROM audit_event "
         # 키를 받은 뒤에 기록하므로 앞뒤로 조금 넓게 읽는다
-        f"WHERE action LIKE 'record.%' AND at > now() - interval '{float(hours) + 0.1} hours';", user="lab_audit").splitlines()]
+        f"WHERE (action LIKE 'record.%' OR action LIKE 'auth.%') AND at > now() - interval '{float(hours) + 0.1} hours';", user="lab_audit").splitlines()]
     # 번호가 없는 기록끼리 짝을 맞추지 않는다. 앱은 항상 번호를 보내므로, 번호 없는 키 사용은 앱을 거치지 않은 것이다
     known, called = {r[1] for r in rows if r[1]}, {c.request_id for c in calls if c.request_id}
     log_start = min((c.at for c in calls), default=datetime.now(timezone.utc)).timestamp()
     in_period = [r for r in rows if float(r[0]) >= since.timestamp()]
+    documents = [r for r in in_period if r[4].startswith("record.")]
     recheck = [c for c in recent if c.request_id.startswith(RECHECK)]
     unknown = [c for c in recent if not c.request_id.startswith(RECHECK) and c.request_id not in known]
     return {
-        "app_requests": len(in_period),
-        "cache": dict(Counter(r[2] for r in in_period)),  # hit: 키 요청 없음이 정상, -: 키를 쓰기 전에 끝남
+        "app_requests": len(documents),
+        "cache": dict(Counter(r[2] for r in documents)),  # hit: 키 요청 없음이 정상, -: 키를 쓰기 전에 끝남
         "kms_calls_linked": len(recent) - len(recheck) - len(unknown),
         "kms_calls_recheck": len(recheck),
         "kms_without_app": unknown,

@@ -1,0 +1,164 @@
+{
+  "scenario_id": "O01",
+  "title": "본인확인, 등록, 숫자가 모두 맞아야 로그인된다",
+  "started_at": "2026-12-27T12:06:04.792285+00:00",
+  "steps": [
+    {
+      "step": "본인확인만 통과",
+      "http": 200,
+      "fields": [
+        "ticket"
+      ],
+      "cookie_issued": false,
+      "read_with_ticket": [
+        [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        [
+          401,
+          "UNAUTHENTICATED"
+        ]
+      ],
+      "login_without_enrollment": [
+        403,
+        "OTP_NOT_ENROLLED"
+      ],
+      "new_sessions": 0
+    },
+    {
+      "step": "등록 거부",
+      "results": {
+        "등록 번호 없이": [
+          403,
+          "ENROLL_CODE_INVALID"
+        ],
+        "틀린 등록 번호로": [
+          403,
+          "ENROLL_CODE_INVALID"
+        ],
+        "남의 등록 번호로": [
+          403,
+          "ENROLL_CODE_INVALID"
+        ],
+        "대기표 없이": [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ]
+      },
+      "secret_returned": false,
+      "stored": ""
+    },
+    {
+      "step": "맞는 등록 번호로 등록",
+      "http": 200,
+      "secret_bytes": 20,
+      "stored": "PENDING|1",
+      "same_enroll_code_again": [
+        403,
+        "ENROLL_CODE_INVALID"
+      ]
+    },
+    {
+      "step": "확인하기 전에 맞는 숫자로 로그인",
+      "result": [
+        403,
+        "OTP_NOT_ENROLLED"
+      ],
+      "new_sessions": 0
+    },
+    {
+      "step": "등록 확인 → 같은 숫자 → 다음 구간 숫자",
+      "confirm": 204,
+      "same_code": [
+        401,
+        "OTP_USED"
+      ],
+      "next_code": [
+        200,
+        null
+      ],
+      "new_sessions": 1,
+      "session_works": true,
+      "stored": "ACTIVE|1"
+    },
+    {
+      "step": "로그인에 쓴 대기표를 다시 사용",
+      "result": [
+        401,
+        "LOGIN_TICKET_INVALID"
+      ]
+    },
+    {
+      "step": "이미 등록한 사람이 다시 등록",
+      "result": [
+        409,
+        "OTP_ALREADY_ENROLLED"
+      ],
+      "stored": "ACTIVE|1"
+    },
+    {
+      "step": "감사 기록",
+      "rows": [
+        [
+          "auth.identity",
+          "ALLOW",
+          null,
+          []
+        ],
+        [
+          "auth.otp.enroll",
+          "ALLOW",
+          null,
+          [
+            "seal:auth-otp-kek:v1"
+          ]
+        ],
+        [
+          "auth.otp.confirm",
+          "ALLOW",
+          null,
+          [
+            "open:auth-otp-kek:v1"
+          ]
+        ],
+        [
+          "auth.login",
+          "DENY",
+          "OTP_USED",
+          [
+            "open:auth-otp-kek:v1"
+          ]
+        ],
+        [
+          "auth.login",
+          "ALLOW",
+          null,
+          [
+            "open:auth-otp-kek:v1"
+          ]
+        ]
+      ]
+    },
+    {
+      "step": "비밀 값, 대기표, 등록 번호 검색",
+      "hits": {
+        "DB 전체": 0,
+        "앱 로그": 0,
+        "OpenBao 감사 파일": 0
+      },
+      "actor_found": true
+    },
+    {
+      "step": "OTP 키 사용과 앱 감사 기록 맞춰 보기",
+      "kms_records": 4,
+      "without_app_record": 0,
+      "app_without_kms": 0
+    }
+  ],
+  "finished_at": "2026-12-27T12:06:14.364975+00:00"
+}

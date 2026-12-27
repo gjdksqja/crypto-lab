@@ -48,6 +48,7 @@ RELAY = "http://127.0.0.1:8090"  # 중계 서버. /route-T1/... 은 회사 A, /r
 
 TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek",
            "tenant-c": "tenant-c-kek"}  # tenant-c: 키 교체 시험용
+OTP_KEK = "auth-otp-kek"  # OTP 비밀 값만 잠그는 키. 업무 문서의 키와 나눈다
 USERS = {  # actor_id -> tenant_id (가상 사용자)
     "alice": "tenant-a",
     "amy": "tenant-a",
@@ -102,6 +103,12 @@ def http(method: str, url: str, body: dict | None = None, token: str | None = No
             return e.code, {"raw": raw.decode(errors="replace")[:200]}
     except (urllib.error.URLError, ConnectionError, TimeoutError):
         return 0, {}
+
+
+def init_bao(addr: str) -> tuple[int, dict]:
+    """빈 OpenBao 초기화. 보통 5~9초 걸린다. 기다리다 포기하면 서버는 초기화됐는데 unseal 키는 받지 못하므로 넉넉히 기다린다.
+    실습 단순화: unseal 키 1개 (DESIGN.md 6절)"""
+    return http("PUT", f"{addr}/v1/sys/init", {"secret_shares": 1, "secret_threshold": 1}, timeout=60)
 
 
 def compose(*args: str, check: bool = True, capture: bool = False, stdin: str | None = None,
@@ -252,8 +259,7 @@ def init() -> None:
     else:
         if INIT_FILE.exists():
             raise SystemExit("[lab] init 파일이 남아 있는데 OpenBao는 미초기화 상태입니다. 볼륨이 지워졌는지 확인하세요.")
-        # 실습 단순화: unseal 키 1개 (DESIGN.md 6절)
-        status, body = http("PUT", f"{BAO_ADDR}/v1/sys/init", {"secret_shares": 1, "secret_threshold": 1})
+        status, body = init_bao(BAO_ADDR)
         if status != 200:
             raise SystemExit(f"[lab] init 실패: HTTP {status}")
         write_secret(INIT_FILE, json.dumps(body, indent=2))
@@ -290,9 +296,9 @@ def setup_kms() -> None:
             save_token(name, issue_token(name))
             log(f"{name} 토큰 발급 → crypto-lab-secrets/{path.name}")
 
-    # 4) 회사별 KEK 생성 — 관리자 토큰으로 (export/평문 백업 불가, 삭제 불가)
+    # 4) 회사별 KEK 와 OTP 전용 키 생성 — 관리자 토큰으로 (export/평문 백업 불가, 삭제 불가)
     admin = admin_token()
-    for tenant, kek in TENANTS.items():
+    for kek in (*TENANTS.values(), OTP_KEK):
         status, _ = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin)
         if status == 200:
             log(f"KEK {kek} 이미 있음")
@@ -613,6 +619,15 @@ def unblock_tenant(tenant: str) -> bool:
                 f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NOT NULL RETURNING tenant_id;") != ""
 
 
+def issue_enroll_code(actor: str, minutes: float = 10) -> str:
+    """OTP 등록 번호. 한 번만 쓸 수 있고, 새로 만들면 전에 만든 번호는 쓸 수 없다. DB 에는 해시만 둔다."""
+    code = secrets.token_urlsafe(24)
+    psql(f"BEGIN; DELETE FROM otp_enroll_code WHERE actor_id = {quote(actor)};\n"
+         "INSERT INTO otp_enroll_code (code_sha256, actor_id, expires_at) VALUES "
+         f"('{hashlib.sha256(code.encode()).hexdigest()}', {quote(actor)}, now() + interval '{float(minutes)} minutes'); COMMIT;")
+    return code
+
+
 def list_grants() -> None:
     print(psql("SELECT grant_id, actor_id, target_tenant_id, resource_type, scope, coalesce(doc_no, '-'), "
                "CASE WHEN revoked_at IS NOT NULL THEN '회수됨' WHEN expires_at <= now() THEN '만료' ELSE '유효' END, "
@@ -655,7 +670,7 @@ def status() -> None:
     st = seal_status()
     log(f"OpenBao initialized={st.get('initialized')} sealed={st.get('sealed')} version={st.get('version')}")
     if ADMIN_FILE.exists() and st.get("sealed") is False:
-        for kek in TENANTS.values():
+        for kek in (*TENANTS.values(), OTP_KEK):
             code, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin_token())
             d = body.get("data", {})
             log(f"  {kek}: HTTP {code} latest_version={d.get('latest_version')} "

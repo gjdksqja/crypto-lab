@@ -182,7 +182,7 @@ def restore(source: Path, keys: Path | None = None) -> dict:
 def restore_keys(snapshot: bytes) -> None:
     """빈 OpenBao 를 임시로 초기화한 뒤 스냅샷으로 통째로 바꾼다. 그다음에는 원래 unseal 키로만 열린다."""
     lab.wait_for("복원용 OpenBao 응답", lambda: lab.http("GET", f"{RESTORE_BAO}/v1/sys/init")[0] == 200, interval=0.5)
-    status, temp = lab.http("PUT", f"{RESTORE_BAO}/v1/sys/init", {"secret_shares": 1, "secret_threshold": 1})
+    status, temp = lab.init_bao(RESTORE_BAO)
     if status != 200:
         raise RuntimeError(f"복원용 OpenBao 초기화 실패: HTTP {status}")
     lab.http("PUT", f"{RESTORE_BAO}/v1/sys/unseal", {"key": temp["keys_base64"][0]})

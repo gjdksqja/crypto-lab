@@ -41,6 +41,11 @@ public class CallerFilter extends OncePerRequestFilter {
     static final String RELAY_KEY = "X-Lab-Relay-Key";
     static final String TENANT = "X-Lab-Tenant"; // 중계 서버의 신원을 확인한 뒤에만 읽는다
     static final String LOGIN = "/auth/login";
+    static final String OTP = "/auth/otp";
+    static final String OTP_ENROLL = "/auth/otp/enroll";
+    static final String OTP_CONFIRM = "/auth/otp/confirm";
+    /** 아직 세션이 없는 요청. 중계 서버의 신원만 여기서 확인하고, 본인확인 결과나 대기표는 컨트롤러가 확인한다. */
+    static final String[] BEFORE_SESSION = {LOGIN, OTP, OTP_ENROLL, OTP_CONFIRM};
 
     private final Accounts accounts;
     private final LoginProperties props;
@@ -79,7 +84,7 @@ public class CallerFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    /** 로그인 요청이면 아직 사용자가 없으므로 null. 그 뒤의 확인은 LoginController 가 한다. */
+    /** 로그인하는 중이면 아직 사용자가 없으므로 null. 그 뒤의 확인은 LoginController 와 OtpEnrollController 가 한다. */
     private Actor viaRelay(HttpServletRequest request, AuditEvent ev) {
         String tenant = request.getHeader(TENANT);
         if (!relayKeyMatches(request.getHeader(RELAY_KEY)) || tenant == null) {
@@ -87,7 +92,7 @@ public class CallerFilter extends OncePerRequestFilter {
         }
         MDC.put(RequestIdFilter.VIA_KEY, "relay:" + tenant);
         ev.via();
-        if (request.getRequestURI().equals(LOGIN)) {
+        if (List.of(BEFORE_SESSION).contains(request.getRequestURI())) {
             SecurityContextHolder.clearContext();
             return null;
         }

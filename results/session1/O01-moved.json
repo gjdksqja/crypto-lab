@@ -1,0 +1,17 @@
+{
+  "scenario_id": "O01-moved",
+  "title": "잠긴 비밀 값을 다른 사용자의 행으로 옮기면 풀리지 않는다",
+  "started_at": "2026-12-27T12:06:14.365975+00:00",
+  "steps": [
+    {
+      "step": "amy 의 잠긴 값을 alice 의 행으로",
+      "result": [
+        502,
+        "KMS_ERROR"
+      ],
+      "cookie_issued": false,
+      "restored_login": 200
+    }
+  ],
+  "finished_at": "2026-12-27T12:06:18.040039+00:00"
+}
