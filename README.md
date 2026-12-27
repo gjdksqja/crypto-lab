@@ -55,7 +55,7 @@ C:\dev\crypto-lab
 │     ├─ auth/SecurityConfig.java   # Spring Security 필터 순서와 주소별 규칙
 │     ├─ auth/CallerFilter.java     # ★ 누가 보냈는지 확인: 중계 서버 + 세션, 또는 API 키
 │     ├─ auth/IdTokenVerifier.java  # ★ 본인확인 결과의 서명, 발급한 곳, 받을 곳, 유효기간 검사
-│     ├─ auth/LoginController.java  # ★ 로그인(한 번만 쓰기, 소속 확인, 세션 생성), 로그아웃
+│     ├─ auth/LoginController.java  # ★ 로그인(한 번만 쓰기, 소속 확인, 세션과 감사 기록을 한 트랜잭션으로), 로그아웃
 │     ├─ setting/SettingService.java  # ★ 회사 설정 한 칸 수정 (낙관적 락, 감사 기록과 한 트랜잭션)
 │     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음
 │     └─ web/                       # 오류 응답, request_id, reason_code

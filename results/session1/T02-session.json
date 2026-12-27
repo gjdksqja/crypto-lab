@@ -1,0 +1,59 @@
+{
+  "scenario_id": "T02-session",
+  "title": "로그인 성공 기록과 세션은 함께 저장되거나 함께 취소된다",
+  "started_at": "2026-12-27T08:51:50.134739+00:00",
+  "steps": [
+    {
+      "step": "세션 표에 쓸 수 없을 때 로그인",
+      "http": 503,
+      "reason": "SESSION_UNAVAILABLE",
+      "cookie_issued": false,
+      "sessions_unchanged": true,
+      "old_session_works": true,
+      "audit": [
+        [
+          "ERROR",
+          "SESSION_UNAVAILABLE"
+        ]
+      ],
+      "retry_http": 200
+    },
+    {
+      "step": "세션 내용 표에 쓸 수 없을 때 로그인",
+      "http": 503,
+      "reason": "SESSION_UNAVAILABLE",
+      "cookie_issued": false,
+      "sessions_unchanged": true,
+      "old_session_works": true,
+      "audit": [
+        [
+          "ERROR",
+          "SESSION_UNAVAILABLE"
+        ]
+      ],
+      "retry_http": 200
+    },
+    {
+      "step": "감사 표에 쓸 수 없을 때 로그인",
+      "http": 503,
+      "reason": "AUDIT_UNAVAILABLE",
+      "cookie_issued": false,
+      "sessions_unchanged": true,
+      "old_session_works": true,
+      "audit": [],
+      "retry_http": 200
+    },
+    {
+      "step": "성공으로 기록된 로그인 수와 새 세션 수",
+      "allowed": 3,
+      "new_sessions": 3
+    },
+    {
+      "step": "로그인한 채로 다시 로그인",
+      "http": 200,
+      "old_session_works": false,
+      "new_session_works": true
+    }
+  ],
+  "finished_at": "2026-12-27T08:51:56.364752+00:00"
+}

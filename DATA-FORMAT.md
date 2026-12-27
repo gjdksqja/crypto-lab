@@ -253,6 +253,7 @@ PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} �
 | 403 | TENANT_BLOCKED | 회사 긴급 차단 중 |
 | 503 | DEK_SWITCHING | 저장하는 동안 키가 계속 바뀌어 재시도 3번을 넘김 |
 | 503 | AUDIT_UNAVAILABLE | 감사 기록을 저장하지 못해 조회나 저장을 막음 |
+| 503 | SESSION_UNAVAILABLE | 로그인 세션을 저장하지 못함. 같은 본인확인 결과로 다시 시도할 수 있다 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 

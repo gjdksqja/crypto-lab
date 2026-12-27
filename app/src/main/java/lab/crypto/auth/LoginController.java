@@ -5,7 +5,6 @@ import java.util.List;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 
 import lab.crypto.audit.AuditEvent;
 import lab.crypto.audit.AuditLog;
@@ -14,12 +13,18 @@ import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
+import org.springframework.session.web.http.CookieSerializer;
+import org.springframework.session.web.http.CookieSerializer.CookieValue;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,6 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
  * POST /auth/login   {"id_token": "..."} → 200, 세션 쿠키
  * POST /auth/logout  → 204
  * </pre>
+ *
+ * <p>본인확인 결과의 사용 처리, 세션, 성공 기록은 한 트랜잭션이다. 세션 없는 성공 기록도, 기록 없는 세션도 생기지 않는다 (DESIGN.md 19.7절).
  */
 @RestController
 @ConditionalOnWebApplication // 재암호화 작업은 웹 서버 없이 같은 앱을 실행한다
@@ -41,15 +48,19 @@ public class LoginController {
     private final IdTokenVerifier tokens;
     private final Accounts accounts;
     private final JdbcClient jdbc;
-    private final SecurityContextRepository contexts;
+    private final TransactionTemplate tx;
+    private final SessionRepository<?> sessions;
+    private final CookieSerializer cookies;
     private final AuditLog audit;
 
-    public LoginController(IdTokenVerifier tokens, Accounts accounts, JdbcClient jdbc, SecurityContextRepository contexts,
-            AuditLog audit) {
+    public LoginController(IdTokenVerifier tokens, Accounts accounts, JdbcClient jdbc, TransactionTemplate tx,
+            SessionRepository<?> sessions, CookieSerializer cookies, AuditLog audit) {
         this.tokens = tokens;
         this.accounts = accounts;
         this.jdbc = jdbc;
-        this.contexts = contexts;
+        this.tx = tx;
+        this.sessions = sessions;
+        this.cookies = cookies;
         this.audit = audit;
     }
 
@@ -59,31 +70,54 @@ public class LoginController {
     public record LoginResult(String actorId, String tenantId) {
     }
 
+    /** 트랜잭션의 결과. 거부도 확정해야 하므로(본인확인 결과를 쓴 것으로 남김) 예외로 던지지 않고 돌려준다. */
+    private record Outcome(Actor actor, String sessionId, LabException denied) {
+    }
+
     @PostMapping(CallerFilter.LOGIN)
     public LoginResult login(@RequestHeader(CallerFilter.TENANT) String routeTenant, @RequestBody LoginRequest body,
             HttpServletRequest request, HttpServletResponse response) {
-        Actor actor;
         AuditEvent ev = audit.begin("auth.login", null);
         try {
-            Verified token = tokens.verify(body.idToken());        // 서명, 발급한 곳, 받을 곳, 유효기간
+            Verified token = tokens.verify(body.idToken()); // 서명, 발급한 곳, 받을 곳, 유효기간
             ev.actor(Actor.named(token.actorId(), null));
-            useOnce(token);
-            actor = accounts.byId(token.actorId())
-                    .filter(a -> a.tenantId().equals(routeTenant)) // 없는 사용자도 같은 응답이라 가입 여부가 드러나지 않는다
-                    .orElseThrow(() -> new LabException(HttpStatus.FORBIDDEN, ReasonCode.ROUTE_TENANT_MISMATCH));
-            ev.actor(actor);
-            if (accounts.tenantBlocked(actor.tenantId())) {
-                throw new LabException(HttpStatus.FORBIDDEN, ReasonCode.TENANT_BLOCKED);
+            jdbc.sql("DELETE FROM used_login_token WHERE expires_at < now() - interval '1 hour'").update();
+            String oldSession = request.getRequestedSessionId();
+            Outcome done = tx.execute(status -> enter(token, routeTenant, oldSession, ev));
+            if (done.denied() != null) {
+                throw done.denied();
             }
-            ev.allow();
+            ev.committed();
+            // 세션이 확정된 뒤에만 쿠키를 보낸다
+            cookies.writeCookieValue(new CookieValue(request, response, done.sessionId()));
+            return new LoginResult(done.actor().actorId(), done.actor().tenantId());
         } catch (LabException e) {
             ev.fail(e);
             throw e;
+        } catch (RuntimeException e) {
+            ev.notAllowed(); // 확정하다가 실패했을 수 있다
+            throw e;
         } finally {
-            ev.emit(); // 로그인을 기록하지 못하면 여기서 예외가 나고 세션을 만들지 않는다
+            ev.emit();
         }
-        startSession(actor, request, response);
-        return new LoginResult(actor.actorId(), actor.tenantId());
+    }
+
+    /** 한 트랜잭션에서 실행된다. 예외가 나면 여기서 바꾼 것이 모두 취소되고, 같은 본인확인 결과로 다시 시도할 수 있다. */
+    private Outcome enter(Verified token, String routeTenant, String oldSession, AuditEvent ev) {
+        useOnce(token);
+        Actor actor = accounts.byId(token.actorId())
+                .filter(a -> a.tenantId().equals(routeTenant)) // 없는 사용자도 같은 응답이라 가입 여부가 드러나지 않는다
+                .orElse(null);
+        if (actor == null) {
+            return new Outcome(null, null, new LabException(HttpStatus.FORBIDDEN, ReasonCode.ROUTE_TENANT_MISMATCH));
+        }
+        ev.actor(actor);
+        if (accounts.tenantBlocked(actor.tenantId())) {
+            return new Outcome(actor, null, new LabException(HttpStatus.FORBIDDEN, ReasonCode.TENANT_BLOCKED));
+        }
+        String sessionId = startSession(sessions, actor, oldSession);
+        ev.saveAllowed();
+        return new Outcome(actor, sessionId, null);
     }
 
     @PostMapping("/auth/logout")
@@ -95,7 +129,6 @@ public class LoginController {
 
     /** 유효기간 안이라도 같은 결과는 한 번만 받는다. 동시에 와도 기본 키 때문에 한 건만 저장된다. */
     private void useOnce(Verified token) {
-        jdbc.sql("DELETE FROM used_login_token WHERE expires_at < now() - interval '1 hour'").update();
         int added = jdbc.sql("INSERT INTO used_login_token (token_id, expires_at) VALUES (:id, :exp) ON CONFLICT DO NOTHING")
                 .param("id", token.tokenId())
                 .param("exp", Timestamp.from(token.expiresAt()))
@@ -105,14 +138,23 @@ public class LoginController {
         }
     }
 
-    /** 세션에는 사용자 ID 만 넣는다. 회사, 역할, 예외 허가는 요청마다 DB 에서 다시 확인한다. */
-    private void startSession(Actor actor, HttpServletRequest request, HttpServletResponse response) {
-        HttpSession old = request.getSession(false);
-        if (old != null) { // 로그인 전부터 있던 세션 번호를 이어 쓰지 않는다
-            old.invalidate();
-        }
+    /**
+     * 세션에는 사용자 ID 만 넣는다. 회사, 역할, 예외 허가는 요청마다 DB 에서 다시 확인한다.
+     * request.getSession() 으로 만들면 응답을 보낼 때 따로 저장되므로, 저장소에 직접 저장해 트랜잭션에 넣는다.
+     */
+    private static <S extends Session> String startSession(SessionRepository<S> sessions, Actor actor, String oldSession) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor.actorId(), null, List.of()));
-        contexts.saveContext(context, request, response);
+        try {
+            if (oldSession != null) { // 로그인 전부터 있던 세션 번호를 이어 쓰지 않는다
+                sessions.deleteById(oldSession);
+            }
+            S session = sessions.createSession();
+            session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+            sessions.save(session);
+            return session.getId();
+        } catch (DataAccessException e) {
+            throw new LabException(HttpStatus.SERVICE_UNAVAILABLE, ReasonCode.SESSION_UNAVAILABLE);
+        }
     }
 }

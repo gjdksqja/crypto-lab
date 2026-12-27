@@ -18,6 +18,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Spring Security 설정. 순서: 세션에서 로그인 정보 읽기 → {@link CallerFilter} → 아래의 주소별 규칙 → 컨트롤러.
@@ -30,6 +32,15 @@ public class SecurityConfig {
     @Bean
     SecurityContextRepository securityContextRepository() {
         return new HttpSessionSecurityContextRepository();
+    }
+
+    /**
+     * 앱의 SQL 과 Spring Session 이 함께 쓰는 트랜잭션 도구. Spring Session 은 원래 세션을 항상 따로 확정한다(REQUIRES_NEW).
+     * 이 이름으로 등록하면 진행 중인 트랜잭션에 들어가므로 로그인에서 감사 기록과 함께 확정되거나 취소된다.
+     */
+    @Bean({"transactionTemplate", "springSessionTransactionOperations"})
+    TransactionTemplate transactionTemplate(PlatformTransactionManager transactions) {
+        return new TransactionTemplate(transactions);
     }
 
     @Bean

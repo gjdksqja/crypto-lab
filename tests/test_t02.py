@@ -91,6 +91,10 @@ def test_t02_token_used_once(evidence):
     assert login(token).status == 200
     refused(evidence, "같은 결과를 다시 보냄", lambda: login(token), (401, "LOGIN_TOKEN_USED"))
 
+    token = id_token("alice")
+    refused(evidence, "다른 회사 경로로 보내 거부됨", lambda: login(token, "route-T2"), (403, "ROUTE_TENANT_MISMATCH"))
+    refused(evidence, "거부된 결과를 맞는 경로로 다시 보냄", lambda: login(token), (401, "LOGIN_TOKEN_USED"))
+
     token, before = id_token("alice"), sessions()
     with ThreadPoolExecutor(10) as pool:
         got = sorted((r.status, r.reason) for r in pool.map(lambda _: login(token), range(10)))
@@ -138,3 +142,45 @@ def test_t02_access_after_login(evidence):
     evidence.step("로그인한 alice 가 회사 B 헤더를 넣어 조회", http=after.status, own_company_document=after.body.get("value") == texts["alice"],
                   documents_unchanged=lab.psql(stored) == records)
     assert after.status == 200 and after.body["value"] == texts["alice"] and lab.psql(stored) == records
+
+
+@pytest.mark.scenario("T02-session", "로그인 성공 기록과 세션은 함께 저장되거나 함께 취소된다")
+def test_t02_login_is_all_or_nothing(evidence):
+    def alive(cookie: str) -> bool:
+        """세션이 살아 있으면 없는 문서라서 404, 끝났으면 401."""
+        status = call("GET", f"/route-T1/api/records/by-doc-no/none-{RUN_ID}", cookie=cookie).status
+        assert status in (404, 401)
+        return status == 404
+
+    old = login(id_token("alice")).cookie  # 이미 로그인한 사람이 다시 로그인하는 경우
+    broken = {"세션 표": "spring_session", "세션 내용 표": "spring_session_attributes", "감사 표": "audit_event"}
+    request_ids, before_all = [], sessions()
+    results = {}
+    for name, table in broken.items():
+        before, token = sessions(), id_token("alice")
+        lab.psql(f"REVOKE INSERT ON {table} FROM lab_app;")
+        try:
+            failed = login(token, cookie=old)
+        finally:
+            lab.psql(f"GRANT INSERT ON {table} TO lab_app;")
+        rows = [[e["result"], e["reason_code"]] for e in audit_rows(failed.request_id) if e["action"] == "auth.login"]
+        unchanged = sessions() == before
+        old_works = alive(old)
+        retry = login(token)  # 다시 쓸 수 있게 된 뒤, 같은 본인확인 결과로
+        request_ids += [failed.request_id, retry.request_id]
+        results[name] = (failed.status, failed.reason, failed.set_cookie, unchanged, old_works, rows, retry.status)
+        evidence.step(f"{name}에 쓸 수 없을 때 로그인", http=failed.status, reason=failed.reason, cookie_issued=failed.set_cookie is not None,
+                      sessions_unchanged=unchanged, old_session_works=old_works, audit=rows, retry_http=retry.status)
+
+    allowed = sum(e["action"] == "auth.login" and e["result"] == "ALLOW" for r in request_ids for e in audit_rows(r))
+    created = len(sessions() - before_all)
+    evidence.step("성공으로 기록된 로그인 수와 새 세션 수", allowed=allowed, new_sessions=created)
+    session_down = (503, "SESSION_UNAVAILABLE", None, True, True, [["ERROR", "SESSION_UNAVAILABLE"]], 200)
+    assert results == {"세션 표": session_down, "세션 내용 표": session_down,
+                       "감사 표": (503, "AUDIT_UNAVAILABLE", None, True, True, [], 200)}
+    assert allowed == created == 3
+
+    again = login(id_token("alice"), cookie=old)  # 성공하면 전에 쓰던 세션은 끝난다
+    after = [alive(c) for c in (old, again.cookie)]
+    evidence.step("로그인한 채로 다시 로그인", http=again.status, old_session_works=after[0], new_session_works=after[1])
+    assert again.status == 200 and after == [False, True]

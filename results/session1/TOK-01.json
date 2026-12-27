@@ -1,7 +1,7 @@
 {
   "scenario_id": "TOK-01",
   "title": "앱이 자기 토큰을 연장하고, 토큰을 폐기하면 다른 토큰으로 넘어가지 않고 막힌다",
-  "started_at": "2026-12-27T05:59:45.365646+00:00",
+  "started_at": "2026-12-27T08:52:05.229735+00:00",
   "steps": [
     {
       "step": "실제 앱 토큰",
@@ -25,7 +25,7 @@
     },
     {
       "step": "토큰 폐기 뒤",
-      "blocked_after_seconds": 0.4,
+      "blocked_after_seconds": 0.5,
       "cache_check_seconds": 2,
       "read": [
         502,
@@ -48,5 +48,5 @@
       "found": 0
     }
   ],
-  "finished_at": "2026-12-27T06:00:20.656009+00:00"
+  "finished_at": "2026-12-27T08:52:40.394942+00:00"
 }

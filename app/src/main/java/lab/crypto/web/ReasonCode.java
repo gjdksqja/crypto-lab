@@ -27,6 +27,7 @@ public final class ReasonCode {
     public static final String KMS_UNAVAILABLE = "KMS_UNAVAILABLE";     // 503 연결 불가, sealed, 5xx, 요청 한도 초과
     public static final String KMS_NOT_CONFIGURED = "KMS_NOT_CONFIGURED"; // 503 앱 토큰 없음
     public static final String AUDIT_UNAVAILABLE = "AUDIT_UNAVAILABLE"; // 503 감사 기록을 저장하지 못해 문서를 보여 주지 않음
+    public static final String SESSION_UNAVAILABLE = "SESSION_UNAVAILABLE"; // 503 로그인 세션을 저장하지 못함
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";       // 500
 
     private ReasonCode() {

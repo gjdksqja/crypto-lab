@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpTimeoutException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -83,9 +84,13 @@ public class RelayController {
                 return out.body(response.body());
             } catch (ConnectException | HttpConnectTimeoutException e) { // 아직 보내지 못했으므로 다른 서버로 보내도 두 번 처리되지 않는다
                 log.warn("upstream not reachable: {}", upstream.getHost());
-            } catch (IOException e) { // 처리됐는지 알 수 없으므로 다시 보내지 않는다
+            } catch (IOException e) {
                 log.warn("upstream failed: {} cause={}", upstream.getHost(), e.getClass().getSimpleName());
-                break;
+                // 앱이 꺼지는 순간 등에 연결이 끊기면 처리됐는지 알 수 없다. 조회는 두 번 실행돼도 바뀌는 것이 없어 다른 서버로 보내고,
+                // 저장이나 로그인은 두 번 처리될 수 있어 보내지 않는다. 응답이 늦은 것(시간 초과)도 다시 보내지 않는다
+                if (!request.getMethod().equals("GET") || e instanceof HttpTimeoutException) {
+                    break;
+                }
             }
         }
         return refuse(HttpStatus.BAD_GATEWAY, "UPSTREAM_UNAVAILABLE");

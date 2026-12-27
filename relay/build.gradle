@@ -20,6 +20,9 @@ dependencies {
     // DB 드라이버도 OpenBao 호출 코드도 넣지 않는다. 중계 서버는 앱에 전달만 한다
     implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 tasks.named('bootJar') {
@@ -28,4 +31,8 @@ tasks.named('bootJar') {
 
 tasks.named('jar') {
     enabled = false
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }

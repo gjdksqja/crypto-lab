@@ -8,7 +8,7 @@ RUN --mount=type=secret,id=build_extra_ca \
 COPY settings.gradle build.gradle ./
 RUN gradle --no-daemon -q dependencies > /dev/null
 COPY src ./src
-RUN gradle --no-daemon -q bootJar
+RUN gradle --no-daemon -q test bootJar
 
 FROM eclipse-temurin:21-jre
 RUN useradd --system --uid 10001 app
