@@ -23,7 +23,8 @@
 ### 쓰기 `POST /api/records`
 
 ```text
-1. ApiKeyFilter: Bearer 키 → SHA-256 → app_user 조회 → Actor(alice, tenant-a)
+1. CallerFilter: Bearer 키 → SHA-256 → app_user 조회 → Actor(alice, tenant-a)
+     중계 서버를 거쳤으면: 중계 서버 키 → 세션 → app_user 조회 → 경로의 회사와 비교
 2. record_id = 새 UUID                     (AAD에 넣기 위해 암호화 전에 생성)
 3. DekService.forEncrypt(tenant-a)
      ├─ ACTIVE DEK 없음 → OpenBao POST /v1/transit/datakey/plaintext/tenant-a-kek
@@ -114,6 +115,14 @@
 
 칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 앱 계정은 조회만 할 수 있다.
 
+### `spring_session`, `spring_session_attributes` — 로그인 세션
+
+Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 있고, 회사와 허가는 넣지 않는다. 시각은 1970년부터의 밀리초다.
+
+### `used_login_token` — 이미 쓴 본인확인 결과
+
+`token_id`(결과의 `jti`)와 만료 시각만 있다. 만료되고 1시간이 지나면 지운다.
+
 ### `audit_event` — 업무 감사 기록
 
 앱 계정은 추가만, `lab_audit` 계정은 읽기만 할 수 있다. 내용은 6절.
@@ -172,6 +181,27 @@ Content-Type: application/json
 - `field_name`: 소문자로 시작, `[a-z0-9_]` 최대 32자
 - `value`: UTF-8 최대 4096바이트
 
+### 중계 서버를 거친 요청 (`http://127.0.0.1:8090`)
+
+```http
+POST /route-T1/auth/login
+{"id_token": "<머리.내용.서명>"}            → 200 {"actor_id", "tenant_id"} + 쿠키 LAB_SESSION
+
+GET  /route-T1/api/records/by-doc-no/D7     → 앱의 /api/records/by-doc-no/D7 과 같은 응답
+POST /route-T1/auth/logout                  → 204
+```
+
+중계 서버가 앱에 전달하는 헤더는 `Content-Type`, `Cookie`(`LAB_SESSION`만), 직접 붙이는 `X-Lab-Relay-Key`와 `X-Lab-Tenant`뿐이다.
+
+본인확인 결과(ID 토큰, RS256 서명)의 내용:
+
+| 항목 | 뜻 |
+|---|---|
+| `iss`, `aud` | 발급한 곳, 받을 곳(`crypto-lab`) |
+| `sub` | 사용자 (`app_user.actor_id`) |
+| `exp` | 만료 시각. 지금부터 5분보다 멀면 받지 않는다 |
+| `jti` | 한 번만 쓰는 번호 |
+
 ### 응답
 
 ```json
@@ -193,7 +223,11 @@ Content-Type: application/json
 | HTTP | reason_code | 언제 |
 |---|---|---|
 | 400 | BAD_REQUEST | 입력 형식 오류, 잘못된 UUID |
-| 401 | UNAUTHENTICATED | API 키 없음/불일치 |
+| 401 | UNAUTHENTICATED | API 키 없음/불일치, 세션 없음/만료 |
+| 401 | UNTRUSTED_RELAY | 중계 서버임을 증명하지 못함 |
+| 401 | LOGIN_TOKEN_INVALID, LOGIN_TOKEN_EXPIRED, LOGIN_TOKEN_USED | 본인확인 결과가 틀림, 만료됨, 이미 씀 |
+| 403 | ROUTE_TENANT_MISMATCH | 경로의 회사와 사용자의 소속이 다름, 등록되지 않은 사용자 |
+| 404, 413, 502 | ROUTE_NOT_FOUND, BODY_TOO_LARGE, UPSTREAM_UNAVAILABLE | 중계 서버가 앱에 보내지 않고 거부함 (`request_id` 없음) |
 | 403 | FORBIDDEN_TENANT | 다른 회사 레코드, 유효한 예외 허가 없음 (문서가 없는 경우도 같은 응답) |
 | 404 | RECORD_NOT_FOUND | 없는 record_id, 내 회사에 없는 doc_no (※ record_id 조회는 다른 회사 레코드에 403을 주므로 존재 여부가 드러남 — 남은 문제) |
 | 409 | DOC_NO_CONFLICT | 같은 회사에 같은 doc_no가 이미 있음 |
@@ -225,7 +259,8 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 
 | 필드 | 의미 |
 |---|---|
-| action | `record.create`, `record.read`, `auth.api_key` |
+| action | `record.create`, `record.read`, `auth.login`, `auth.logout`. 누구인지 확인하지 못해 거부한 요청은 `auth.api_key`(직접), `auth.relay`(중계 서버) |
+| via | 중계 서버를 거쳤으면 `relay:<회사>`. 직접 온 요청에는 없다 |
 | result | `ALLOW` / `DENY`(4xx) / `ERROR`(5xx) |
 | target_tenant_id, grant_id | 다른 회사 자료를 요청한 경우의 대상 회사와 허용 근거. `tenant_id`는 요청한 사람의 회사 |
 | dek_cache | `hit`(캐시의 키 사용), `miss`(KMS로 품), `null`(키를 쓰는 단계까지 가지 않음, 예: 권한 거부) |
@@ -233,7 +268,9 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | kms_ops | 이 요청에서 성공한 KMS 호출. `[]`만으로는 키를 안 썼다고 볼 수 없다. `dek_cache`를 함께 본다 |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 
-원문, 평문 DEK, 토큰, API 키는 넣지 않는다. ### OpenBao 감사 기록 (`openbao-audit` 볼륨의 `audit.log`)
+원문, 평문 DEK, 토큰, API 키는 넣지 않는다.
+
+### OpenBao 감사 기록 (`openbao-audit` 볼륨의 `audit.log`)
 
 호출마다 요청과 응답이 JSON 한 줄씩 남고, 같은 `request.id`로 묶인다. 이 실습에서 쓰는 항목만 적는다.
 
@@ -261,6 +298,9 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |
 | `api-keys.json` | 가상 사용자 API 키 원문 | `lab.py`, 테스트 |
+| `relay.env` | 중계 서버임을 증명하는 비밀 키 | compose (relay) |
+| `idp-private.pem` | 본인확인 기관(모사)의 서명 키 | 테스트 |
+| `login.env` | 중계 서버 키의 해시, 기관의 공개 키 (비밀 아님) | compose (app-a, app-b) |
 
 ### 백업 폴더 (`C:\dev\crypto-lab-backups\<시각>\`)
 

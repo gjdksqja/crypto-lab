@@ -1,0 +1,134 @@
+package lab.crypto.auth;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.List;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+
+import lab.crypto.audit.AuditEvent;
+import lab.crypto.audit.AuditLog;
+import lab.crypto.web.LabException;
+import lab.crypto.web.ReasonCode;
+import lab.crypto.web.RequestIdFilter;
+
+import org.slf4j.MDC;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * 누가 보낸 요청인지 확인한다. Spring Security 필터 체인 안에서 실행된다 ({@link SecurityConfig}).
+ * <ul>
+ *   <li>중계 서버를 거친 요청: 중계 서버의 신원 → 세션 → 경로의 회사와 사용자의 소속. API 키는 받지 않는다.</li>
+ *   <li>직접 온 요청: API 키만 받는다. 세션 쿠키가 있어도 쓰지 않는다.</li>
+ * </ul>
+ * 이 필터는 "누구인가"만 확인한다. "이 문서를 봐도 되는가"는 RecordService 가 확인한다.
+ */
+public class CallerFilter extends OncePerRequestFilter {
+
+    public static final String ACTOR_ATTR = "lab.actor";
+    static final String RELAY_KEY = "X-Lab-Relay-Key";
+    static final String TENANT = "X-Lab-Tenant"; // 중계 서버의 신원을 확인한 뒤에만 읽는다
+    static final String LOGIN = "/auth/login";
+
+    private final Accounts accounts;
+    private final LoginProperties props;
+    private final AuditLog audit;
+
+    CallerFilter(Accounts accounts, LoginProperties props, AuditLog audit) {
+        this.accounts = accounts;
+        this.props = props;
+        this.audit = audit;
+    }
+
+    /** 확인 없이 열어 둘 주소만 적는다. 새 API 를 추가하고 등록을 잊어도 인증이 필요한 상태로 남는다. */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return request.getRequestURI().equals("/api/health");
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        boolean relayed = request.getHeader(RELAY_KEY) != null || request.getRequestURI().startsWith("/auth/");
+        AuditEvent ev = audit.begin(relayed ? "auth.relay" : "auth.api_key", null).target(request.getRequestURI());
+        try {
+            Actor actor = relayed ? viaRelay(request, ev) : accounts.byApiKey(request.getHeader("Authorization"))
+                    .orElseThrow(CallerFilter::unauthenticated);
+            if (actor != null) {
+                authenticate(actor);
+                request.setAttribute(ACTOR_ATTR, actor);
+            }
+        } catch (LabException e) {
+            SecurityContextHolder.clearContext();
+            ev.fail(e).emit();
+            writeError(response, e);
+            return;
+        }
+        chain.doFilter(request, response);
+    }
+
+    /** 로그인 요청이면 아직 사용자가 없으므로 null. 그 뒤의 확인은 LoginController 가 한다. */
+    private Actor viaRelay(HttpServletRequest request, AuditEvent ev) {
+        String tenant = request.getHeader(TENANT);
+        if (!relayKeyMatches(request.getHeader(RELAY_KEY)) || tenant == null) {
+            throw new LabException(HttpStatus.UNAUTHORIZED, ReasonCode.UNTRUSTED_RELAY);
+        }
+        MDC.put(RequestIdFilter.VIA_KEY, "relay:" + tenant);
+        ev.via();
+        if (request.getRequestURI().equals(LOGIN)) {
+            SecurityContextHolder.clearContext();
+            return null;
+        }
+        Authentication login = SecurityContextHolder.getContext().getAuthentication(); // 세션에서 읽은 로그인 정보
+        HttpSession session = request.getSession(false);
+        if (login == null || session == null) {
+            throw unauthenticated();
+        }
+        // 미사용 만료는 Spring Session 이 확인한다. 최대 유지 시간은 계속 써도 늘어나지 않는다
+        if (Instant.ofEpochMilli(session.getCreationTime()).plus(props.maxSessionAge()).isBefore(Instant.now())) {
+            session.invalidate();
+            throw unauthenticated();
+        }
+        Actor actor = accounts.byId(login.getName()).orElseThrow(CallerFilter::unauthenticated);
+        ev.actor(actor);
+        if (!actor.tenantId().equals(tenant)) {
+            throw new LabException(HttpStatus.FORBIDDEN, ReasonCode.ROUTE_TENANT_MISMATCH);
+        }
+        return actor;
+    }
+
+    private boolean relayKeyMatches(String key) {
+        String expected = props.relayKeySha256();
+        return key != null && expected != null && !expected.isBlank() && MessageDigest.isEqual(
+                Accounts.sha256Hex(key).getBytes(StandardCharsets.US_ASCII), expected.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** 이 요청에만 쓰는 로그인 정보. 세션에 저장하는 것은 LoginController 뿐이다. */
+    private static void authenticate(Actor actor) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor.actorId(), null, List.of()));
+        SecurityContextHolder.setContext(context);
+    }
+
+    static LabException unauthenticated() {
+        return new LabException(HttpStatus.UNAUTHORIZED, ReasonCode.UNAUTHENTICATED);
+    }
+
+    static void writeError(HttpServletResponse response, LabException e) throws IOException {
+        response.setStatus(e.status().value());
+        response.setContentType("application/json");
+        response.getWriter().write("{\"reason_code\":\"" + e.reasonCode()
+                + "\",\"request_id\":\"" + MDC.get(RequestIdFilter.MDC_KEY) + "\"}");
+    }
+}

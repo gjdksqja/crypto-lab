@@ -46,7 +46,7 @@ services:
       secrets:
         - build_extra_ca           # 빌드 단계에서만 쓰는 추가 루트 인증서 (비어 있을 수 있음)
     image: crypto-lab-app:local
-    networks: [db-net, kms-net]    # DB와 키 서버 양쪽에 닿는 것은 앱뿐이다
+    networks: [db-net, kms-net, relay-net]  # DB와 키 서버 양쪽에 닿는 것은 앱뿐이다
     mem_limit: 768m
     memswap_limit: 768m
     ports:
@@ -55,6 +55,7 @@ services:
       - ../crypto-lab-secrets/app-db.env   # 앱 전용 DB 계정 (lab_app). 관리자 계정은 넘기지 않는다
       - path: ../crypto-lab-secrets/app.env # python scripts/lab.py setup-kms 가 생성 (앱 토큰)
         required: false
+      - ../crypto-lab-secrets/login.env    # 중계 서버 키의 해시와 본인확인 기관의 공개 키. 비밀 아님
     environment: &app-env
       LAB_INSTANCE_ID: app-a
       LAB_OPENBAO_ADDR: http://openbao:8200
@@ -75,6 +76,30 @@ services:
       LAB_INSTANCE_ID: app-b
 
   # 재암호화: 평소에는 뜨지 않는다. `python scripts/lab.py reencrypt` 가 한 번 실행하고 끝낸다
+  relay:                           # 중계 서버. DB와 키 서버에 닿지 않고 앱에 전달만 한다 (DESIGN.md 17절)
+    build:
+      context: ./relay
+      secrets:
+        - build_extra_ca
+    image: crypto-lab-relay:local
+    networks: [relay-net, front-net]
+    mem_limit: 384m
+    memswap_limit: 384m
+    env_file:
+      - ../crypto-lab-secrets/relay.env    # 중계 서버임을 증명하는 비밀 키
+
+  # PC 에서 중계 서버로 들어가는 문. 받은 연결을 중계 서버로 넘기기만 한다. 화면을 붙이면 nginx 가 이 자리를 맡는다.
+  # 중계 서버가 직접 포트를 열면 그 망을 통해 PC 에 열린 OpenBao 포트(8200)까지 닿으므로 따로 둔다
+  relay-door:
+    image: openbao/openbao:2.7.3   # nc 만 쓴다
+    entrypoint: ["nc", "-lk", "-p", "8080", "-e", "nc", "relay", "8080"]
+    networks: [door-net, front-net]
+    mem_limit: 64m
+    memswap_limit: 64m
+    ports:
+      - "127.0.0.1:8090:8080"
+    depends_on: [relay]
+
   reencrypt:
     <<: *app
     profiles: ["job"]
@@ -94,6 +119,12 @@ networks:
   db-net:
     internal: true                 # 밖으로 나가는 길 없음. PC에 연 포트로 돌아서 OpenBao에 가는 길도 막는다
   kms-net:                         # 관리 스크립트가 127.0.0.1:8200 을 써야 해서 internal 로 할 수 없다
+
+  relay-net:
+    internal: true                 # 앱과 중계 서버가 만나는 망. 밖으로 나가는 길 없음
+  front-net:
+    internal: true                 # 문과 중계 서버가 만나는 망
+  door-net:                        # PC에 8090 포트를 열기 위한 망
 
 volumes:
   openbao-data:

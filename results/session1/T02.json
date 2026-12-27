@@ -1,0 +1,226 @@
+{
+  "scenario_id": "T02",
+  "title": "로그인 요건을 하나씩 틀리게 하면 세션이 만들어지지 않는다",
+  "started_at": "2026-12-27T04:33:51.199711+00:00",
+  "steps": [
+    {
+      "step": "서비스 신원: 중계 서버를 거치지 않음",
+      "http": 401,
+      "reason": "UNTRUSTED_RELAY",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.relay",
+          "DENY",
+          "UNTRUSTED_RELAY"
+        ]
+      ]
+    },
+    {
+      "step": "서비스 신원: 비밀 키가 틀림",
+      "http": 401,
+      "reason": "UNTRUSTED_RELAY",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.relay",
+          "DENY",
+          "UNTRUSTED_RELAY"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 다른 키로 서명",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 서명한 뒤 사용자를 바꿈",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 서명 없음 (alg none)",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 공개 키를 비밀 값으로 쓴 HS256",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 발급한 곳이 다름",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 받을 곳이 다름",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 만료 시각이 없음",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 유효기간이 너무 긺",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "본인확인: 한 번 쓰는 번호가 없음",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_INVALID",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_INVALID"
+        ]
+      ]
+    },
+    {
+      "step": "유효기간: 만료됨",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_EXPIRED",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_EXPIRED"
+        ]
+      ]
+    },
+    {
+      "step": "소속: alice 가 route-T2 로",
+      "http": 403,
+      "reason": "ROUTE_TENANT_MISMATCH",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "ROUTE_TENANT_MISMATCH"
+        ]
+      ]
+    },
+    {
+      "step": "소속: 등록되지 않은 사용자",
+      "http": 403,
+      "reason": "ROUTE_TENANT_MISMATCH",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "ROUTE_TENANT_MISMATCH"
+        ]
+      ]
+    },
+    {
+      "step": "회사 상태: 긴급 차단 중",
+      "http": 403,
+      "reason": "TENANT_BLOCKED",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "TENANT_BLOCKED"
+        ]
+      ]
+    },
+    {
+      "step": "대조: 정상 로그인",
+      "http": [
+        200,
+        200
+      ],
+      "new_sessions": 2
+    }
+  ],
+  "finished_at": "2026-12-27T04:34:04.363021+00:00"
+}

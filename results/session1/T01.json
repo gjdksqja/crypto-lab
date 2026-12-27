@@ -1,0 +1,130 @@
+{
+  "scenario_id": "T01",
+  "title": "신뢰한 중계 서버와 유효한 본인확인 결과로 로그인해 자기 회사 문서만 읽는다",
+  "started_at": "2026-12-27T04:33:42.540391+00:00",
+  "steps": [
+    {
+      "step": "route-T1 로 로그인",
+      "http": 200,
+      "who": {
+        "actor_id": "alice",
+        "tenant_id": "tenant-a"
+      },
+      "new_sessions": 1,
+      "cookie_flags": [
+        "HttpOnly",
+        "Path=/",
+        "SameSite=Strict",
+        "Secure"
+      ]
+    },
+    {
+      "step": "같은 번호를 4번 조회",
+      "http": [
+        200,
+        200,
+        200,
+        200
+      ],
+      "own_company_document": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "served_by": [
+        "app-b",
+        "app-a",
+        "app-b",
+        "app-a"
+      ]
+    },
+    {
+      "step": "중계 서버 로그와 앱 감사 기록 대조",
+      "joined": [
+        {
+          "route": "route-T1",
+          "tenant": "tenant-a",
+          "status": "200",
+          "app": [
+            [
+              "auth.login",
+              "ALLOW",
+              "alice",
+              "tenant-a",
+              "relay:tenant-a"
+            ]
+          ]
+        },
+        {
+          "route": "route-T1",
+          "tenant": "tenant-a",
+          "status": "200",
+          "app": [
+            [
+              "record.read",
+              "ALLOW",
+              "alice",
+              "tenant-a",
+              "relay:tenant-a"
+            ]
+          ]
+        },
+        {
+          "route": "route-T1",
+          "tenant": "tenant-a",
+          "status": "200",
+          "app": [
+            [
+              "record.read",
+              "ALLOW",
+              "alice",
+              "tenant-a",
+              "relay:tenant-a"
+            ]
+          ]
+        },
+        {
+          "route": "route-T1",
+          "tenant": "tenant-a",
+          "status": "200",
+          "app": [
+            [
+              "record.read",
+              "ALLOW",
+              "alice",
+              "tenant-a",
+              "relay:tenant-a"
+            ]
+          ]
+        },
+        {
+          "route": "route-T1",
+          "tenant": "tenant-a",
+          "status": "200",
+          "app": [
+            [
+              "record.read",
+              "ALLOW",
+              "alice",
+              "tenant-a",
+              "relay:tenant-a"
+            ]
+          ]
+        }
+      ],
+      "logins": 1,
+      "document_reads": 4
+    },
+    {
+      "step": "로그아웃 뒤 같은 쿠키로 조회",
+      "http": [
+        204,
+        401
+      ],
+      "reason": "UNAUTHENTICATED",
+      "sessions_left": 0
+    }
+  ],
+  "finished_at": "2026-12-27T04:33:46.255814+00:00"
+}

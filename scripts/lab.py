@@ -43,6 +43,7 @@ BAO_ADDR = "http://127.0.0.1:8200"
 APP_A = "http://127.0.0.1:8081"
 APP_B = "http://127.0.0.1:8082"
 APPS = {"app-a": APP_A, "app-b": APP_B}
+RELAY = "http://127.0.0.1:8090"  # 중계 서버. /route-T1/... 은 회사 A, /route-T2/... 는 회사 B
 
 TENANTS = {"tenant-a": "tenant-a-kek", "tenant-b": "tenant-b-kek",
            "tenant-c": "tenant-c-kek"}  # tenant-c: 키 교체 시험용
@@ -63,6 +64,9 @@ APP_DB_ENV = SECRETS / "app-db.env"    # 앱 전용 DB 계정: 서버만 사용
 REENC_DB_ENV = SECRETS / "reencrypt-db.env"  # 재암호화 전용 DB 계정: 재암호화 작업만 사용
 AUDIT_DB_ENV = SECRETS / "audit-db.env"  # 감사 조회 전용 DB 계정: 감사 기록 읽기만
 API_KEYS = SECRETS / "api-keys.json"
+RELAY_ENV = SECRETS / "relay.env"      # 중계 서버의 비밀 키: 중계 서버만 사용
+IDP_KEY = SECRETS / "idp-private.pem"  # 본인확인 기관(모사)의 서명 키: 시험 스크립트만 사용
+LOGIN_ENV = SECRETS / "login.env"      # 앱이 쓰는 검사용 값: 중계 서버 키의 해시, 기관의 공개 키. 비밀 아님
 BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
 
@@ -188,6 +192,23 @@ def bootstrap() -> None:
         log("audit-db.env 생성 (crypto-lab-secrets/)")
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
+    if not (RELAY_ENV.exists() and IDP_KEY.exists() and LOGIN_ENV.exists()):
+        login_keys()
+
+
+def login_keys() -> None:
+    """중계 서버의 비밀 키와 본인확인 기관(모사)의 서명 키. 앱에는 검사용 값만 넘긴다."""
+    def openssl(*args: str, stdin: str = "") -> str:
+        return subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "openssl",
+                               "eclipse-temurin:21-jre", *args], input=stdin, capture_output=True, text=True, check=True).stdout
+
+    relay_key = secrets.token_urlsafe(32)
+    private = openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072")
+    public = "".join(openssl("pkey", "-pubout", stdin=private).splitlines()[1:-1])
+    write_secret(RELAY_ENV, f"LAB_RELAY_KEY={relay_key}\n")
+    write_secret(IDP_KEY, private)
+    write_secret(LOGIN_ENV, f"LAB_RELAY_KEY_SHA256={hashlib.sha256(relay_key.encode()).hexdigest()}\nLAB_IDP_PUBLIC_KEY={public}\n")
+    log("중계 서버 키와 본인확인 기관(모사) 키 생성 (crypto-lab-secrets/)")
 
 
 def up() -> None:
@@ -333,10 +354,12 @@ def migrate() -> None:
 
 
 def app() -> None:
-    compose("up", "-d", "--build", *APPS)
+    compose("up", "-d", "--build", *APPS, "relay", "relay-door")
     for name, base in APPS.items():
         wait_app(name, base)
         log(f"{name} 실행 중 ({base})")
+    wait_for("relay 기동", lambda: http("GET", f"{RELAY}/health")[0] == 200, interval=0.5)
+    log(f"relay 실행 중 ({RELAY})")
 
 
 def wait_app(name: str, base: str) -> None:

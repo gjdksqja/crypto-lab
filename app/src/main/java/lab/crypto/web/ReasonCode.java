@@ -4,6 +4,11 @@ package lab.crypto.web;
 public final class ReasonCode {
 
     public static final String UNAUTHENTICATED = "UNAUTHENTICATED";     // 401 API 키 없음/불일치
+    public static final String UNTRUSTED_RELAY = "UNTRUSTED_RELAY";     // 401 중계 서버임을 증명하지 못함
+    public static final String LOGIN_TOKEN_INVALID = "LOGIN_TOKEN_INVALID"; // 401 본인확인 결과의 서명, 발급한 곳, 받을 곳, 형식이 틀림
+    public static final String LOGIN_TOKEN_EXPIRED = "LOGIN_TOKEN_EXPIRED"; // 401 본인확인 결과가 만료됨
+    public static final String LOGIN_TOKEN_USED = "LOGIN_TOKEN_USED";   // 401 이미 쓴 본인확인 결과
+    public static final String ROUTE_TENANT_MISMATCH = "ROUTE_TENANT_MISMATCH"; // 403 경로의 회사와 사용자의 소속이 다름
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터
     public static final String TENANT_BLOCKED = "TENANT_BLOCKED";       // 403 회사 긴급 차단 중

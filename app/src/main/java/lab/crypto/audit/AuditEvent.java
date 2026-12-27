@@ -38,10 +38,26 @@ public class AuditEvent {
         fields.put("timestamp", Instant.now().toString());
         fields.put("request_id", MDC.get(RequestIdFilter.MDC_KEY));
         fields.put("instance_id", instanceId);
+        actor(actor);
+        fields.put("action", action);
+        via();
+    }
+
+    /** 요청한 사람. 로그인처럼 시작할 때는 모르고 나중에 알게 되는 경우에 다시 부른다. */
+    public AuditEvent actor(Actor actor) {
         fields.put("actor_id", actor == null ? null : actor.actorId());
         fields.put("actor_type", actor == null ? "anonymous" : "user");
         fields.put("tenant_id", actor == null ? null : actor.tenantId());
-        fields.put("action", action);
+        return this;
+    }
+
+    /** 중계 서버를 거친 요청이면 그 길을 남긴다. */
+    public AuditEvent via() {
+        String via = MDC.get(RequestIdFilter.VIA_KEY);
+        if (via != null) {
+            fields.put("via", via);
+        }
+        return this;
     }
 
     /** 사용자가 아니라 재암호화 같은 내부 작업이 한 일로 표시한다. */

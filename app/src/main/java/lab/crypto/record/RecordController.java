@@ -5,7 +5,7 @@ import java.util.UUID;
 
 import lab.crypto.LabProperties;
 import lab.crypto.auth.Actor;
-import lab.crypto.auth.ApiKeyFilter;
+import lab.crypto.auth.CallerFilter;
 import lab.crypto.record.RecordService.CreatedRecord;
 import lab.crypto.record.RecordService.ReadRecord;
 
@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * API (이 연결에서 앱은 "서버"이고, 인증은 ApiKeyFilter, 인가는 RecordService 가 집행한다).
+ * API (이 연결에서 앱은 "서버"이고, 인증은 CallerFilter, 인가는 RecordService 가 집행한다).
  * <pre>
  * GET  /api/health                 인증 없음
  * POST /api/records                {"field_name": "contact", "value": "..."} → 201
@@ -52,23 +52,23 @@ public class RecordController {
 
     @PostMapping("/records")
     @ResponseStatus(HttpStatus.CREATED)
-    public CreatedRecord create(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor,
+    public CreatedRecord create(@RequestAttribute(CallerFilter.ACTOR_ATTR) Actor actor,
             @RequestBody CreateRequest req) {
         return records.create(actor, req.docNo(), req.fieldName(), req.value());
     }
 
     @GetMapping("/records/{recordId}")
-    public ReadRecord read(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable UUID recordId) {
+    public ReadRecord read(@RequestAttribute(CallerFilter.ACTOR_ATTR) Actor actor, @PathVariable UUID recordId) {
         return records.read(actor, recordId);
     }
 
     @GetMapping("/records/by-doc-no/{docNo}")
-    public ReadRecord readByDocNo(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor, @PathVariable String docNo) {
+    public ReadRecord readByDocNo(@RequestAttribute(CallerFilter.ACTOR_ATTR) Actor actor, @PathVariable String docNo) {
         return records.readByDocNo(actor, docNo);
     }
 
     @GetMapping("/tenants/{tenantId}/records/by-doc-no/{docNo}")
-    public ReadRecord readFromTenant(@RequestAttribute(ApiKeyFilter.ACTOR_ATTR) Actor actor,
+    public ReadRecord readFromTenant(@RequestAttribute(CallerFilter.ACTOR_ATTR) Actor actor,
             @PathVariable String tenantId, @PathVariable String docNo) {
         return records.readFromTenant(actor, tenantId, docNo);
     }

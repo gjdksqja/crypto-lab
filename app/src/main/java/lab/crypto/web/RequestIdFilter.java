@@ -20,6 +20,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class RequestIdFilter extends OncePerRequestFilter {
 
     public static final String MDC_KEY = "request_id";
+    /** 어느 길로 온 요청인지. 중계 서버를 거쳤으면 "relay:<회사>", 직접 왔으면 없다. */
+    public static final String VIA_KEY = "via";
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -31,6 +33,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             MDC.remove(MDC_KEY);
+            MDC.remove(VIA_KEY);
         }
     }
 }

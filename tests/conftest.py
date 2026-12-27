@@ -27,6 +27,8 @@ def environment_ready():
     for name, base in lab.APPS.items():
         if lab.http("GET", f"{base}/api/health")[0] != 200:
             pytest.exit(f"{name} 가 응답하지 않습니다. `python scripts/lab.py status` 로 확인하세요.", returncode=2)
+    if lab.http("GET", f"{lab.RELAY}/health")[0] != 200:
+        pytest.exit("중계 서버가 응답하지 않습니다. `python scripts/lab.py app` 으로 켜세요.", returncode=2)
 
 
 class Pairs(NamedTuple):

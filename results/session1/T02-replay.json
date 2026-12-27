@@ -1,0 +1,68 @@
+{
+  "scenario_id": "T02-replay",
+  "title": "같은 본인확인 결과는 한 번만 쓸 수 있다",
+  "started_at": "2026-12-27T04:34:04.364584+00:00",
+  "steps": [
+    {
+      "step": "같은 결과를 다시 보냄",
+      "http": 401,
+      "reason": "LOGIN_TOKEN_USED",
+      "new_sessions": 0,
+      "cookie_issued": false,
+      "audit": [
+        [
+          "auth.login",
+          "DENY",
+          "LOGIN_TOKEN_USED"
+        ]
+      ]
+    },
+    {
+      "step": "같은 결과를 동시에 10번",
+      "results": [
+        [
+          200,
+          null
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ],
+        [
+          401,
+          "LOGIN_TOKEN_USED"
+        ]
+      ],
+      "new_sessions": 1
+    }
+  ],
+  "finished_at": "2026-12-27T04:34:06.731033+00:00"
+}

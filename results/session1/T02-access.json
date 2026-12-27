@@ -1,0 +1,50 @@
+{
+  "scenario_id": "T02-access",
+  "title": "로그인했어도 업무 권한이 없는 문서와 다른 경로는 거부된다",
+  "started_at": "2026-12-27T04:34:07.979258+00:00",
+  "steps": [
+    {
+      "step": "업무 권한: 회사 B 문서를 record_id 로",
+      "http": 403,
+      "reason": "FORBIDDEN_TENANT",
+      "document_returned": false
+    },
+    {
+      "step": "T1 세션을 route-T2 로",
+      "http": 403,
+      "reason": "ROUTE_TENANT_MISMATCH",
+      "document_returned": false
+    },
+    {
+      "step": "T1 세션을 앱에 직접",
+      "http": 401,
+      "reason": "UNAUTHENTICATED",
+      "document_returned": false
+    },
+    {
+      "step": "로그인하지 않고 헤더만 위조",
+      "http": 401,
+      "reason": "UNAUTHENTICATED",
+      "document_returned": false
+    },
+    {
+      "step": "목록에 없는 경로",
+      "http": 404,
+      "reason": "ROUTE_NOT_FOUND",
+      "document_returned": false
+    },
+    {
+      "step": "주소를 바꿔 쓰기",
+      "http": 404,
+      "reason": "ROUTE_NOT_FOUND",
+      "document_returned": false
+    },
+    {
+      "step": "로그인한 alice 가 회사 B 헤더를 넣어 조회",
+      "http": 200,
+      "own_company_document": true,
+      "documents_unchanged": true
+    }
+  ],
+  "finished_at": "2026-12-27T04:34:08.900221+00:00"
+}

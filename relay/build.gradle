@@ -1,0 +1,31 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.2.0'
+}
+
+group = 'lab.relay'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // DB 드라이버도 OpenBao 호출 코드도 넣지 않는다. 중계 서버는 앱에 전달만 한다
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'relay.jar'
+}
+
+tasks.named('jar') {
+    enabled = false
+}

@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차는 중계 서버와 로그인(T01, T02)까지 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -25,7 +25,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 
 ```text
 C:\dev\crypto-lab
-├─ compose.yaml                     # 컨테이너 4개 정의 (openbao, postgres, app-a, app-b)
+├─ compose.yaml                     # 컨테이너 6개 정의 (openbao, postgres, app-a, app-b, relay, relay-door)
 ├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
@@ -37,6 +37,7 @@ C:\dev\crypto-lab
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
 ├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
 ├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교 (lab.py backup / restore 로 실행)
+├─ relay/                           # ★ 중계 서버 (별도 Spring Boot 앱). RelayController.java 하나가 전부
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
 │  └─ src/main/java/lab/crypto/
@@ -50,13 +51,17 @@ C:\dev\crypto-lab
 │     ├─ dek/DekService.java        # ★ 회사별 DEK 세대: 생성, 조회, 암호화 건수 상한
 │     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
 │     ├─ record/RecordController.java  # API
-│     ├─ auth/ApiKeyFilter.java     # 호출자 인증 (API 키 → SHA-256 → app_user)
+│     ├─ auth/SecurityConfig.java   # Spring Security 필터 순서와 주소별 규칙
+│     ├─ auth/CallerFilter.java     # ★ 누가 보냈는지 확인: 중계 서버 + 세션, 또는 API 키
+│     ├─ auth/IdTokenVerifier.java  # ★ 본인확인 결과의 서명, 발급한 곳, 받을 곳, 유효기간 검사
+│     ├─ auth/LoginController.java  # ★ 로그인(한 번만 쓰기, 소속 확인, 세션 생성), 로그아웃
 │     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음
 │     └─ web/                       # 오류 응답, request_id, reason_code
 │  └─ src/main/resources/
 │     └─ application.properties
 │  └─ src/test/java/.../AesGcmTest.java  # 단위 테스트 (빌드 시 실행)
 ├─ tests/test_session1.py           # 1회차 시나리오 (T1-01 ~ T1-06, ENV-01)
+├─ tests/idp.py                     # 본인확인 기관 모사: 결과에 서명
 ├─ results/session1/                # 비민감 증거 (최신 + runs/<실행시각>/)
 └─ reference/                       # 기준 문서 원본 (수정하지 않음)
 
