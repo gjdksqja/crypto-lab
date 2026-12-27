@@ -15,9 +15,12 @@ import lab.crypto.web.RequestIdFilter;
 import org.slf4j.MDC;
 
 /**
- * 업무 감사 이벤트 1건. 4회차 공통 형식의 최소판:
+ * 업무 감사 이벤트 1건:
  * event_id, timestamp(UTC), request_id, instance_id, actor_id, actor_type, tenant_id, action, target_id,
  * kms_id, key_id/key_version, dek_id/dek_generation, dek_cache, kms_ops, result, reason_code.
+ *
+ * <p>요청이 끝날 때 {@link #emit()} 을 한 번 부른다. 성공한 요청인데 기록하지 못하면 예외가 나서 결과가 나가지 않는다.
+ * 문서를 저장하는 작업은 같은 트랜잭션 안에서 {@link #saveAllowed()} 로 먼저 기록한다.
  *
  * <p>원문 값, 평문 DEK, 토큰, API 키는 절대 넣지 않는다.
  */
@@ -26,6 +29,7 @@ public class AuditEvent {
     private final AuditLog sink;
     private final Map<String, Object> fields = new LinkedHashMap<>();
     private final List<String> kmsOps = new ArrayList<>();
+    private boolean saved;
     private boolean emitted;
 
     AuditEvent(AuditLog sink, String instanceId, String action, Actor actor) {
@@ -104,14 +108,49 @@ public class AuditEvent {
         return this;
     }
 
+    /** 문서 저장과 같은 트랜잭션에서 성공을 기록한다. 실패하면 예외가 나서 문서 저장도 함께 취소된다. */
+    public void saveAllowed() {
+        allow();
+        sink.save(complete());
+    }
+
+    /** {@link #saveAllowed()} 를 부른 트랜잭션이 확정됐다. */
+    public void committed() {
+        saved = true;
+    }
+
+    /** 아직 성공하지 않은 상태로 되돌린다. 트랜잭션이 취소됐는데 성공으로 남지 않게 한다. */
+    public void notAllowed() {
+        fields.remove("result");
+    }
+
     public void emit() {
         if (emitted) {
             return;
         }
         emitted = true;
+        LabException refused = null;
+        if (!saved) {
+            try {
+                sink.save(complete());
+            } catch (LabException e) {
+                // 거부와 오류는 원래 사유로 나간다. 성공만 막는다
+                if ("ALLOW".equals(fields.get("result"))) {
+                    fail(e);
+                    refused = e;
+                }
+            }
+        }
+        sink.print(fields);
+        if (refused != null) {
+            throw refused;
+        }
+    }
+
+    private Map<String, Object> complete() {
         fields.putIfAbsent("result", "ERROR");
         fields.putIfAbsent("dek_cache", null);
         fields.put("kms_ops", List.copyOf(kmsOps));
-        sink.write(fields);
+        return fields;
     }
 }

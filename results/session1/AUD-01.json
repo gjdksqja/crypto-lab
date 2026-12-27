@@ -1,0 +1,102 @@
+{
+  "scenario_id": "AUD-01",
+  "title": "요청마다 감사 기록이 정확히 한 건 남고 원문은 들어가지 않는다",
+  "started_at": "2026-12-27T02:43:38.956994+00:00",
+  "steps": [
+    {
+      "step": "저장",
+      "rows": 1,
+      "actual": [
+        201,
+        "ALLOW",
+        null,
+        "alice",
+        "AUD-20261227T024338Z"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "문서 번호로 조회",
+      "rows": 1,
+      "actual": [
+        200,
+        "ALLOW",
+        null,
+        "alice",
+        "AUD-20261227T024338Z"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "내부 번호로 조회",
+      "rows": 1,
+      "actual": [
+        200,
+        "ALLOW",
+        null,
+        "alice",
+        "AUD-20261227T024338Z"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "다른 회사가 내부 번호로 조회",
+      "rows": 1,
+      "actual": [
+        403,
+        "DENY",
+        "FORBIDDEN_TENANT",
+        "bob",
+        "AUD-20261227T024338Z"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "없는 문서",
+      "rows": 1,
+      "actual": [
+        404,
+        "DENY",
+        "RECORD_NOT_FOUND",
+        "alice",
+        "AUD-20261227T024338Z-none"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "문서 번호 중복",
+      "rows": 1,
+      "actual": [
+        409,
+        "DENY",
+        "DOC_NO_CONFLICT",
+        "alice",
+        "AUD-20261227T024338Z"
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "API 키 없음",
+      "rows": 1,
+      "actual": [
+        401,
+        "DENY",
+        "UNAUTHENTICATED",
+        null,
+        null
+      ],
+      "stdout_copy_matches": true
+    },
+    {
+      "step": "lab.py audit --doc",
+      "rows": 5
+    },
+    {
+      "step": "최근 1시간 감사 기록에서 원문, 잠긴 키, API 키 검색",
+      "rows": 5898,
+      "hits": 0,
+      "doc_no_found": true
+    }
+  ],
+  "finished_at": "2026-12-27T02:43:41.514935+00:00"
+}

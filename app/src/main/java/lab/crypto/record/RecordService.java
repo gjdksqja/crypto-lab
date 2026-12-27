@@ -96,7 +96,6 @@ public class RecordService {
                         .param("by", actor.actorId())
                         .update();
             });
-            ev.allow();
             return new CreatedRecord(recordId, actor.tenantId(), docNo, fieldName, dek.dekId(), dek.generation(),
                     dek.kekName(), dek.kekVersion());
         } catch (DuplicateKeyException e) { // (tenant_id, doc_no) 중복. 기존 문서는 그대로 둔다
@@ -209,9 +208,11 @@ public class RecordService {
                     .query(RecordRow.class)
                     .optional()
                     .orElseThrow(LabException::notFound);
+            ev.docNo(r.docNo());
 
             // 인가: 다른 회사 레코드면 KMS 호출 전에 거부
             if (!r.tenantId().equals(actor.tenantId())) {
+                ev.targetTenant(r.tenantId());
                 throw LabException.forbiddenTenant();
             }
             return decrypt(r, ev);
@@ -256,7 +257,6 @@ public class RecordService {
                     }
                 };
             });
-            ev.allow();
         } catch (LabException e) {
             ev.fail(e);
             throw e;

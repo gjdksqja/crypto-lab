@@ -8,6 +8,7 @@
     python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
     python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
     python scripts/lab.py restore [--from <시각>] [--keys <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
+    python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -59,6 +60,7 @@ APP_ENV = SECRETS / "app.env"
 PG_ENV = SECRETS / "postgres.env"      # DB 관리자 계정: 테이블 관리, 시험, 백업
 APP_DB_ENV = SECRETS / "app-db.env"    # 앱 전용 DB 계정: 서버만 사용
 REENC_DB_ENV = SECRETS / "reencrypt-db.env"  # 재암호화 전용 DB 계정: 재암호화 작업만 사용
+AUDIT_DB_ENV = SECRETS / "audit-db.env"  # 감사 조회 전용 DB 계정: 감사 기록 읽기만
 API_KEYS = SECRETS / "api-keys.json"
 BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
@@ -101,10 +103,10 @@ def compose(*args: str, check: bool = True, capture: bool = False, stdin: str | 
                           capture_output=capture, encoding="utf-8")
 
 
-def psql(sql: str, project: tuple[str, ...] = ()) -> str:
-    """postgres 컨테이너 안에서 SQL 실행 (tuples-only, unaligned)."""
+def psql(sql: str, project: tuple[str, ...] = (), user: str | None = None) -> str:
+    """postgres 컨테이너 안에서 SQL 실행 (tuples-only, unaligned). user 가 없으면 DB 관리자."""
     env = read_env(PG_ENV)
-    out = compose("exec", "-T", "postgres", "psql", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
+    out = compose("exec", "-T", "postgres", "psql", "-U", user or env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
                   "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A", "-F", "|", stdin=sql, capture=True, project=project)
     return out.stdout.strip()
 
@@ -180,6 +182,9 @@ def bootstrap() -> None:
     if not REENC_DB_ENV.exists():
         write_secret(REENC_DB_ENV, f"LAB_DB_USER=lab_reencrypt\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
         log("reencrypt-db.env 생성 (crypto-lab-secrets/)")
+    if not AUDIT_DB_ENV.exists():
+        write_secret(AUDIT_DB_ENV, f"LAB_DB_USER=lab_audit\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
+        log("audit-db.env 생성 (crypto-lab-secrets/)")
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
 
@@ -295,8 +300,8 @@ def setup_kms() -> None:
 
 
 def create_db_accounts(project: tuple[str, ...] = ()) -> None:
-    """앱과 재암호화 작업의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
-    for env_file in (APP_DB_ENV, REENC_DB_ENV):
+    """앱, 재암호화 작업, 감사 조회의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
+    for env_file in (APP_DB_ENV, REENC_DB_ENV, AUDIT_DB_ENV):
         account = read_env(env_file)
         role = account["LAB_DB_USER"]
         psql("\n".join([
@@ -313,7 +318,7 @@ def migrate() -> None:
     create_db_accounts()
     sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
-    log("테이블과 DB 계정(lab_app, lab_reencrypt) 권한 적용")
+    log("테이블과 DB 계정(lab_app, lab_reencrypt, lab_audit) 권한 적용")
 
 
 def app() -> None:
@@ -474,6 +479,21 @@ def list_grants() -> None:
                "FROM access_grant ORDER BY created_at DESC LIMIT 20;") or "허가 없음")
 
 
+def audit(actor: str | None = None, doc: str | None = None, tenant: str | None = None, request: str | None = None,
+          failed: bool = False, hours: float = 24, limit: int = 50) -> list[list[str]]:
+    """감사 기록 조회. 감사 기록만 읽을 수 있는 계정(lab_audit)으로 접속한다. tenant 는 자료를 가진 회사다."""
+    where = [f"at > now() - interval '{float(hours)} hours'"]
+    where += [f"{column} = {quote(value)}" for column, value in (
+        ("actor_id", actor), ("doc_no", doc), ("coalesce(target_tenant_id, tenant_id)", tenant), ("request_id::text", request)) if value]
+    if failed:
+        where.append("result <> 'ALLOW'")
+    out = psql("SELECT to_char(at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS'), instance_id, coalesce(actor_id, '-'), action, "
+               "coalesce(target_tenant_id, tenant_id, '-'), coalesce(doc_no, target_id, '-'), result, coalesce(reason_code, '-'), "
+               "coalesce(detail->>'dek_cache', '-'), coalesce(detail->>'grant_id', '-'), coalesce(request_id::text, '-') "
+               f"FROM audit_event WHERE {' AND '.join(where)} ORDER BY at DESC, event_id LIMIT {int(limit)};", user="lab_audit")
+    return [line.split("|") for line in out.splitlines()]
+
+
 def seed(per_tenant: int = 100) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     writers = {"tenant-a": "alice", "tenant-b": "bob"}
@@ -552,6 +572,14 @@ def main() -> None:
         k.add_argument("--tenant", required=True, choices=TENANTS)
         if name == "reencrypt":
             k.add_argument("--limit", type=int, help="이만큼만 처리하고 멈춤")
+    a = sub.add_parser("audit", help="감사 기록 조회 (최근 것부터)")
+    a.add_argument("--actor", help="누가")
+    a.add_argument("--doc", help="어느 문서 번호")
+    a.add_argument("--tenant", help="어느 회사 자료")
+    a.add_argument("--request", help="요청 번호 (응답 헤더 X-Request-Id)")
+    a.add_argument("--failed", action="store_true", help="거부와 오류만")
+    a.add_argument("--hours", type=float, default=24)
+    a.add_argument("--limit", type=int, default=50)
     sub.add_parser("backup", help="키와 DB 를 한 세트로 백업")
     rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
@@ -562,6 +590,10 @@ def main() -> None:
     if args.step in ("backup", "restore", "restore-down"):
         import backup
         backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None))
+    elif args.step == "audit":
+        print("시각 | 서버 | 사용자 | 작업 | 자료 회사 | 문서 | 결과 | 사유 | 키 캐시 | 예외 허가 | 요청 번호")
+        rows = audit(args.actor, args.doc, args.tenant, args.request, args.failed, args.hours, args.limit)
+        print("\n".join(" | ".join(r) for r in rows) or "기록 없음")
     elif args.step == "grants":
         list_grants()
     elif args.step == "grant":

@@ -92,3 +92,26 @@ CREATE TABLE IF NOT EXISTS access_grant (
 );
 
 CREATE INDEX IF NOT EXISTS access_grant_lookup ON access_grant (actor_id, target_tenant_id);
+
+-- 업무 감사 기록 (DESIGN.md 16절). 앱은 추가만 할 수 있고, 읽기는 lab_audit 계정으로만 한다.
+-- 원문, 키, 토큰은 넣지 않는다. 다른 표를 가리키지 않으므로 사용자를 지워도 기록은 남는다.
+CREATE TABLE IF NOT EXISTS audit_event (
+    event_id          UUID PRIMARY KEY,
+    at                TIMESTAMPTZ NOT NULL,
+    request_id        UUID,                   -- 응답 헤더 X-Request-Id 와 같은 값. 내부 작업이면 NULL
+    instance_id       TEXT NOT NULL,
+    actor_id          TEXT,                   -- 인증에 실패했으면 NULL
+    actor_type        TEXT NOT NULL,
+    tenant_id         TEXT,                   -- 요청한 사람의 회사
+    action            TEXT NOT NULL,
+    target_tenant_id  TEXT,                   -- 다른 회사 자료를 요청했을 때의 대상 회사
+    target_id         TEXT,
+    doc_no            TEXT,
+    result            TEXT NOT NULL CHECK (result IN ('ALLOW', 'DENY', 'ERROR')),
+    reason_code       TEXT,
+    detail            JSONB NOT NULL          -- 키 버전, 캐시 적중, KMS 호출, 허가 번호 등
+);
+
+CREATE INDEX IF NOT EXISTS audit_event_at ON audit_event (at);
+CREATE INDEX IF NOT EXISTS audit_event_actor ON audit_event (actor_id, at);
+CREATE INDEX IF NOT EXISTS audit_event_doc ON audit_event (doc_no, at);

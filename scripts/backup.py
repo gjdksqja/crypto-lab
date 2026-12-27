@@ -29,7 +29,8 @@ RESTORE_BAO = "http://127.0.0.1:8300"
 RESTORE_APP = "http://127.0.0.1:8181"
 
 DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
-TABLES = ("tenant", "app_user", "dek", "record", "access_grant")
+TABLES = ("tenant", "app_user", "dek", "record", "access_grant")  # audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
+AUDIT_COUNT = "SELECT count(*) FROM audit_event;"
 
 # 복구 목표 (DESIGN.md 15.4절). 실습에서 정한 값이다
 RPO = timedelta(hours=24)    # 잃어도 되는 시간: 마지막 백업부터 장애까지
@@ -96,7 +97,7 @@ def backup(root: Path = BACKUPS) -> Path:
             subprocess.run(["icacls", str(root), "/inheritance:r", "/grant:r", f"{me}:(OI)(CI)F",
                             "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True)
     env = lab.read_env(lab.PG_ENV)
-    before = (db_state(), kek_versions())
+    before, audit_events = (db_state(), kek_versions()), int(lab.psql(AUDIT_COUNT))
     dump = compose_bytes("postgres", "pg_dump", "-Fc", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"])
     # 키는 DB 다음에 받는다. 덤프에 든 데이터 키를 풀 KEK 버전이 스냅샷에 반드시 있게 하기 위해서다
     snapshot = bao_bytes("GET", f"{lab.BAO_ADDR}/v1/sys/storage/raft/snapshot", lab.backup_token())
@@ -109,6 +110,7 @@ def backup(root: Path = BACKUPS) -> Path:
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "versions": {"openbao": lab.seal_status()["version"], "postgres": lab.psql("SHOW server_version;")},
         "tables": before[0],
+        "audit_events": audit_events,  # 백업하는 동안에도 늘 수 있으므로 최소 건수
         "needed_kek_versions": {k: int(v) for k, v in (r.split("|") for r in needed)},
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
@@ -155,12 +157,17 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     lab.create_db_accounts(RESTORE)
     compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
                   "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
-    # DB 자체의 권한은 덤프에 없으므로 다시 적용한다. 승인 전에는 앱이 읽기만 할 수 있게 한다
-    lab.psql((lab.PG_SQL / "app-role.sql").read_text(encoding="utf-8")
-             + "\nALTER ROLE lab_app SET default_transaction_read_only = on;", RESTORE)
+    # 예전 백업에 없는 표를 만들고, 덤프에 없는 DB 자체의 권한을 다시 적용한다.
+    # 승인 전에는 앱이 문서와 데이터 키를 저장할 수 없다. 조회 기록은 남겨야 하므로 감사 표에 추가하는 권한은 둔다
+    lab.psql("SET client_min_messages = warning;\n"
+             + "\n".join((lab.PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
+             + "\nREVOKE INSERT ON record, dek FROM lab_app;\nREVOKE UPDATE (encrypt_count) ON dek FROM lab_app;", RESTORE)
+    audit_events = int(lab.psql(AUDIT_COUNT, RESTORE))
+    if audit_events < manifest.get("audit_events", 0):  # 감사 표가 생기기 전의 백업에는 이 값이 없다
+        raise RuntimeError(f"감사 기록이 모자랍니다: {audit_events}건 / {manifest['audit_events']}건 이상")
     lab.compose("up", "-d", "--no-build", "--no-deps", "app-a", project=RESTORE, capture=True)
     lab.wait_app("복원한 앱", RESTORE_APP)
-    return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1)}
+    return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1), "audit_events": audit_events}
 
 
 def restore_keys(snapshot: bytes) -> None:
@@ -308,7 +315,7 @@ def main(step: str, source: str | None, keys: str | None = None) -> None:
         done = restore(path, key_path)
         result = compare(done["manifest"])
         result |= recovery(done["manifest"], started, datetime.now(timezone.utc))
-        lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (읽기만 가능)")
+        lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (문서 저장 불가), 감사 기록 {done['audit_events']}건")
         for k, v in result.items():
             lab.log(f"  {k}: {v}")
         lab.log(f"판정 {verdict(result)}: {VERDICTS[verdict(result)]}")

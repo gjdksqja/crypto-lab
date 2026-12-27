@@ -56,10 +56,10 @@ def test_b02_old_keys_new_db(evidence, pairs):
         writes = {actor: lab.create_record(actor, "부분 복구 상태에서 저장", doc_no=f"B02-{RUN_ID}-write", base=backup.RESTORE_APP)[0]
                   for actor in (ACTOR, "alice")}
         unchanged = backup.db_state(backup.RESTORE) == done["manifest"]["tables"]
-        read_only = "read-only transaction" in lab.compose("logs", "--no-log-prefix", "app-a", "postgres",
+        refused = "permission denied for table dek" in lab.compose("logs", "--no-log-prefix", "app-a", "postgres",
                                                            project=backup.RESTORE, capture=True).stdout
-        evidence.step("부분 복구 상태에서 저장 시도", status=writes, refused_as_read_only=read_only, restored_db_unchanged=unchanged)
-        assert writes == {ACTOR: 502, "alice": 500} and read_only and unchanged
+        evidence.step("부분 복구 상태에서 저장 시도", status=writes, refused_by_db_permission=refused, restored_db_unchanged=unchanged)
+        assert writes == {ACTOR: 502, "alice": 500} and refused and unchanged
     finally:
         backup.restore_down()
     same = (backup.db_state(), backup.kek_versions()) == pairs.original

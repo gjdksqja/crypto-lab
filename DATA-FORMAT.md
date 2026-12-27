@@ -34,7 +34,9 @@
 6. AAD = Aad.build(1, tenant-a, "record", field_name, record_id, dek_id)
 7. ct = AES-256-GCM(DEK, nonce, 원문, AAD)   → 암호문 ‖ tag(16B)
 8. record 테이블에 (record_id, tenant_id, field_name, dek_id, fmt_ver, nonce, ct) 저장
-9. 평문 DEK 0으로 지움, 감사 이벤트 1줄 출력
+9. audit_event 테이블에 감사 기록 저장
+     4, 8, 9는 한 트랜잭션. 하나라도 실패하면 모두 취소
+10. 평문 DEK 0으로 지움, 같은 감사 기록을 stdout에 1줄 출력
 ```
 
 ### 읽기 `GET /api/records/{record_id}`
@@ -46,7 +48,9 @@
 4. dek 조회 → dek.tenant_id ≠ record.tenant_id 이면 DECRYPT_FAILED
 5. OpenBao unwrap → 평문 DEK                  (이 서버의 캐시에 있으면 생략, 적재 후 1시간)
 6. AAD 다시 구성 → AES-GCM 복호화 → tag/AAD 불일치면 DECRYPT_FAILED
-7. 평문 DEK 0으로 지움, 감사 이벤트 1줄 출력
+7. 평문 DEK 0으로 지움
+8. audit_event 테이블에 감사 기록 저장 → 실패하면 503 AUDIT_UNAVAILABLE, 원문은 돌려주지 않음
+9. 같은 감사 기록을 stdout에 1줄 출력
 ```
 
 ---
@@ -109,6 +113,10 @@
 ### `access_grant` — 다른 회사 자료를 읽을 수 있는 예외 허가
 
 칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 앱 계정은 조회만 할 수 있다.
+
+### `audit_event` — 업무 감사 기록
+
+앱 계정은 추가만, `lab_audit` 계정은 읽기만 할 수 있다. 내용은 6절.
 
 ---
 
@@ -195,12 +203,15 @@ Content-Type: application/json
 | 502 | KMS_FORBIDDEN, KMS_ERROR | OpenBao가 권한 거부/형식 오류 (설정 문제) |
 | 403 | TENANT_BLOCKED | 회사 긴급 차단 중 |
 | 503 | DEK_SWITCHING | 저장하는 동안 키가 계속 바뀌어 재시도 3번을 넘김 |
+| 503 | AUDIT_UNAVAILABLE | 감사 기록을 저장하지 못해 조회나 저장을 막음 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 
 ---
 
-## 6. 감사 이벤트 (JSON Lines, App A stdout)
+## 6. 감사 이벤트 (DB `audit_event` 표가 원본, 앱 stdout에 JSON Lines 사본)
+
+DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `actor_id`, `actor_type`, `tenant_id`, `action`, `target_tenant_id`, `target_id`, `doc_no`, `result`, `reason_code`가 각각 칸이고 나머지는 `detail`(JSONB)에 들어간다. 성공(`ALLOW`)은 이 표에 저장된 경우에만 생긴다.
 
 ```json
 {"event_id":"76da058d-…","timestamp":"2026-12-06T09:42:02.976277187Z",
@@ -222,7 +233,7 @@ Content-Type: application/json
 | kms_ops | 이 요청에서 성공한 KMS 호출. `[]`만으로는 키를 안 썼다고 볼 수 없다. `dek_cache`를 함께 본다 |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 
-원문, 평문 DEK, 토큰, API 키는 넣지 않는다. OpenBao 자체 감사 로그(Audit Device)는 아직 없다(4회차).
+원문, 평문 DEK, 토큰, API 키는 넣지 않는다. OpenBao 자체 감사 로그(Audit Device)는 아직 없다(4회차 2단계).
 
 ---
 
@@ -231,6 +242,7 @@ Content-Type: application/json
 | 파일 | 내용 | 누가 쓰나 |
 |---|---|---|
 | `postgres.env` | DB 관리자 계정 `lab` | compose (postgres), `lab.py`, 테스트 |
+| `audit-db.env` | 감사 조회 전용 DB 계정 `lab_audit` | `lab.py` (계정 생성) |
 | `backup-token.json` | OpenBao 스냅샷만 받을 수 있는 토큰 | scripts/backup.py |
 | `backup-public.pem`, `backup-private.pem` | 백업 파일을 잠그는 공개키(비밀 아님)와 푸는 개인키 | scripts/backup.py |
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
@@ -246,7 +258,7 @@ Content-Type: application/json
 |---|---|
 | `db.dump.cms` | `pg_dump -Fc` 결과를 CMS(AES-256-GCM, RSA-3072 공개키)로 암호화 |
 | `openbao.snap.cms` | OpenBao Raft 스냅샷을 같은 방식으로 암호화 |
-| `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 회사별 필요한 KEK 버전, 파일 SHA-256 |
+| `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 감사 기록 최소 건수, 회사별 필요한 KEK 버전, 파일 SHA-256 |
 
 ## 8. 증거 파일 (`results/session1/`)
 

@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원) 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원) 완료. 4회차는 1단계(앱 감사 표)까지 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -50,7 +50,7 @@ C:\dev\crypto-lab
 │     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
 │     ├─ record/RecordController.java  # API
 │     ├─ auth/ApiKeyFilter.java     # 호출자 인증 (API 키 → SHA-256 → app_user)
-│     ├─ audit/AuditEvent.java, AuditLog.java  # 감사 이벤트 JSON Lines
+│     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음
 │     └─ web/                       # 오류 응답, request_id, reason_code
 │  └─ src/main/resources/
 │     └─ application.properties
@@ -132,10 +132,19 @@ python scripts/lab.py restore-down
 
 예전 백업을 복원하면(`restore --from <백업>`) `past`로 판정하고, 빠진 문서 수와 다시 열린 권한을 보여 준다. 원본과 똑같은 `complete`가 아니면 명령은 실패 코드로 끝난다.
 
-## 감사 로그 보기
+## 감사 기록 보기
 
 ```powershell
-docker compose logs app-a --no-log-prefix | Select-String '"action"'
+python scripts/lab.py audit --actor alice --hours 1
+```
+```powershell
+python scripts/lab.py audit --failed
+```
+
+`--doc`(문서 번호), `--tenant`(자료를 가진 회사), `--request`(응답 헤더 `X-Request-Id`)로도 찾는다. 원본은 DB의 `audit_event` 표이고, 읽기만 되는 계정(`lab_audit`)으로 조회한다. 같은 내용이 앱 로그에도 남는다. **감사 표에 기록하지 못한 요청(`AUDIT_UNAVAILABLE`)은 앱 로그에서만 볼 수 있다:**
+
+```powershell
+docker compose logs app-a app-b --no-log-prefix | Select-String 'AUDIT_UNAVAILABLE'
 ```
 
 ## 주의
@@ -145,5 +154,6 @@ docker compose logs app-a --no-log-prefix | Select-String '"action"'
 - 회사 긴급 차단: `python scripts/lab.py block --tenant tenant-b --reason "..."`, 해제는 `unblock --tenant tenant-b`.
 - 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
 - 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`에 둔다. 둘 다 저장소와 OneDrive 밖이다. 두 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
+- 백신이 `scripts/lab.py`를 의심스러운 동작으로 보고 격리할 수 있다(2026-12-27, Norton의 `IDP.Generic`). 이전 커밋과 비교해 바뀐 내용을 확인한 뒤 복원하고, 그 파일 하나만 예외로 등록한다.
 - 백신이 HTTPS를 검사하는 PC에서는 앱 빌드가 `PKIX path building failed`로 실패할 수 있다. 그 백신의 루트 인증서(공개 부분)를 `C:\dev\crypto-lab-secrets\build-extra-ca.pem`에 두면 빌드 단계에서만 쓴다. 필요 없으면 빈 파일로 둔다.
 - root 토큰은 초기 설정에만 쓰고 앱에는 주지 않는다. 앱은 `app-crypto` 정책 토큰만 쓴다.

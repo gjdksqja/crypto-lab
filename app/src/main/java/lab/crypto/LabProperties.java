@@ -16,7 +16,8 @@ public record LabProperties(
         int dekCacheMaxEntries,
         Duration kmsConnectTimeout,
         Duration kmsReadTimeout,
-        int maxValueBytes) {
+        int maxValueBytes,
+        Duration auditTimeout) {
 
     /** 등록한 KMS 하나. Map 의 이름이 DB 의 kms_id 와 같아야 한다. */
     public record KmsProps(String type, String addr, String token) {

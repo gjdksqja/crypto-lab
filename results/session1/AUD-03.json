@@ -1,0 +1,44 @@
+{
+  "scenario_id": "AUD-03",
+  "title": "감사 기록을 못 남기면 문서를 보여 주지도 저장하지도 않는다",
+  "started_at": "2026-12-27T02:43:42.925360+00:00",
+  "steps": [
+    {
+      "step": "감사 표에 쓸 수 없을 때",
+      "results": {
+        "조회": [
+          503,
+          "AUDIT_UNAVAILABLE",
+          false
+        ],
+        "저장": [
+          503,
+          "AUDIT_UNAVAILABLE",
+          false
+        ],
+        "다른 회사 문서 요청": [
+          403,
+          "FORBIDDEN_TENANT",
+          false
+        ]
+      },
+      "records_and_key_use_unchanged": true
+    },
+    {
+      "step": "감사 표가 잠겨 있을 때 조회",
+      "result": [
+        503,
+        "AUDIT_UNAVAILABLE",
+        false
+      ],
+      "seconds": 3.0
+    },
+    {
+      "step": "복구 뒤 조회",
+      "status": 200,
+      "text_matches": true,
+      "rows": 1
+    }
+  ],
+  "finished_at": "2026-12-27T02:43:52.659934+00:00"
+}

@@ -63,6 +63,6 @@ class KmsRegistryTest {
 
     private static LabProperties props(String type) {
         return new LabProperties("t", Map.of("x", new LabProperties.KmsProps(type, "http://localhost", "secret-marker")),
-                "x", 1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), 1);
+                "x", 1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), 1, Duration.ofSeconds(3));
     }
 }

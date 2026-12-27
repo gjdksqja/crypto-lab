@@ -89,6 +89,9 @@ def test_b01_restore(evidence, saved):
                       needed_kek_versions=done["manifest"]["needed_kek_versions"])
         evidence.step("원본, 고정 문서와 비교", **result)
         assert done["manifest"]["tables"] == before[0]
+        audit = {"at_backup": done["manifest"]["audit_events"], "restored": done["audit_events"]}
+        evidence.step("감사 기록 건수", **audit)
+        assert audit["restored"] >= audit["at_backup"] > 0
         assert backup.verdict(result) == "complete" and result["readable"] > 0
 
         outside = {f"{c[19:-2]} -> {h}:{p}": can_connect_any(c, h, p) for c in (R_DB, R_KMS, R_APP)

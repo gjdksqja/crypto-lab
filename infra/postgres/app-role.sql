@@ -26,3 +26,12 @@ GRANT USAGE ON SCHEMA public TO lab_reencrypt;
 GRANT SELECT ON tenant TO lab_reencrypt;
 GRANT SELECT, UPDATE (dek_id, nonce, ct) ON record TO lab_reencrypt;
 GRANT SELECT, INSERT, UPDATE (encrypt_count) ON dek TO lab_reencrypt;
+
+-- 감사 기록: 앱과 재암호화 작업은 추가만 한다. 자기가 남긴 기록도 읽거나 고칠 수 없다.
+GRANT INSERT ON audit_event TO lab_app, lab_reencrypt;
+
+-- 감사 조회 전용 계정 lab_audit. 감사 기록을 읽기만 하고 다른 표는 볼 수 없다.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_audit;
+GRANT CONNECT ON DATABASE cryptolab TO lab_audit;
+GRANT USAGE ON SCHEMA public TO lab_audit;
+GRANT SELECT ON audit_event TO lab_audit;
