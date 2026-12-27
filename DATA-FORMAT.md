@@ -233,7 +233,17 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | kms_ops | 이 요청에서 성공한 KMS 호출. `[]`만으로는 키를 안 썼다고 볼 수 없다. `dek_cache`를 함께 본다 |
 | request_id | 응답 헤더 `X-Request-Id`, 오류 응답의 `request_id`와 같음 |
 
-원문, 평문 DEK, 토큰, API 키는 넣지 않는다. OpenBao 자체 감사 로그(Audit Device)는 아직 없다(4회차 2단계).
+원문, 평문 DEK, 토큰, API 키는 넣지 않는다. ### OpenBao 감사 기록 (`openbao-audit` 볼륨의 `audit.log`)
+
+호출마다 요청과 응답이 JSON 한 줄씩 남고, 같은 `request.id`로 묶인다. 이 실습에서 쓰는 항목만 적는다.
+
+| 항목 | 의미 |
+|---|---|
+| `request.path` | `transit/decrypt/<KEK>`(데이터 키 풀기), `transit/datakey/plaintext/<KEK>`(새로 받기) |
+| `request.headers["x-request-id"]` | 앱의 `audit_event.request_id`와 같은 값. 권한 확인이면 `cache-recheck:<서버>` |
+| `request.remote_address`, `error` | 호출한 주소, 거부된 이유 |
+
+토큰과 잠긴 키, 풀린 키는 HMAC으로 바뀌어 남는다.
 
 ---
 

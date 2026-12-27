@@ -10,9 +10,11 @@ import lab.crypto.kms.Kms.DataKey;
 import lab.crypto.kms.KmsRegistry;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
+import lab.crypto.web.RequestIdFilter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -112,6 +114,13 @@ public class DekService {
      */
     @Scheduled(fixedDelayString = "${lab.dek-cache-check-interval}")
     void recheckCachedKeys() {
+        // 업무 요청이 아니라는 표시. KMS 감사 기록에서 업무 조회와 따로 센다
+        try (var tag = MDC.putCloseable(RequestIdFilter.MDC_KEY, "cache-recheck:" + props.instanceId())) {
+            recheckAll();
+        }
+    }
+
+    private void recheckAll() {
         for (DekCache.Key cached : cache.keys()) {
             try {
                 requireNotBlocked(cached.tenantId());

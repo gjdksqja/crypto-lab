@@ -1,0 +1,30 @@
+{
+  "scenario_id": "A01-direct",
+  "title": "앱을 거치지 않은 키 사용은 짝이 없는 호출로 드러나고, 감사 파일에 비밀 값이 없다",
+  "started_at": "2026-12-27T03:00:50.048926+00:00",
+  "steps": [
+    {
+      "step": "앱 토큰으로 직접 호출 2번",
+      "found": [
+        [
+          "transit/decrypt/tenant-a-kek",
+          false,
+          true
+        ],
+        [
+          "transit/decrypt/tenant-a-kek",
+          true,
+          true
+        ]
+      ],
+      "app_requests_without_kms_record": 0
+    },
+    {
+      "step": "감사 파일에서 토큰, 잠긴 키, 풀린 키 검색",
+      "lines": 135,
+      "hits": 0,
+      "kek_name_found": true
+    }
+  ],
+  "finished_at": "2026-12-27T03:00:51.560606+00:00"
+}

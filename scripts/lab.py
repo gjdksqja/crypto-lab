@@ -9,6 +9,7 @@
     python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
     python scripts/lab.py restore [--from <시각>] [--keys <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
     python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
+    python scripts/lab.py audit-match [--hours 1] | audit-alerts [--hours 24]   # 앱과 키 서버의 기록 맞춰 보기, 경보 규칙
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -252,6 +253,10 @@ def setup_kms() -> None:
         status, _ = http("PUT", f"{BAO_ADDR}/v1/sys/policies/acl/{name}", {"policy": policy}, token=root)
         log(f"정책 {name}: HTTP {status}")
 
+    # 앱이 보낸 요청 번호를 감사 기록에 그대로 남긴다 (비밀이 아니므로 HMAC 을 쓰지 않는다)
+    status, _ = http("POST", f"{BAO_ADDR}/v1/sys/config/auditing/request-headers/X-Request-Id", {"hmac": False}, token=root)
+    log(f"감사 기록에 요청 번호 남기기: HTTP {status}")
+
     # 3) 관리자 토큰, 앱 토큰 (root 토큰은 앱에 주지 않는다)
     def token_ok(tok: str) -> bool:
         return http("GET", f"{BAO_ADDR}/v1/auth/token/lookup-self", token=tok)[0] == 200
@@ -267,7 +272,11 @@ def setup_kms() -> None:
     else:
         log("관리자 토큰 유효")
 
-    if not (BACKUP_FILE.exists() and token_ok(backup_token())):
+    def backup_token_ok() -> bool:  # 스냅샷만 받을 수 있어 자기 상태를 조회하지 못하므로 root 가 대신 확인한다
+        accessor = json.loads(BACKUP_FILE.read_text(encoding="utf-8"))["accessor"]
+        return http("POST", f"{BAO_ADDR}/v1/auth/token/lookup-accessor", {"accessor": accessor}, token=root)[0] == 200
+
+    if not (BACKUP_FILE.exists() and backup_token_ok()):
         status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
                             {"policies": ["backup"], "no_default_policy": True, "ttl": "720h", "no_parent": True,
                              "display_name": "backup", "meta": {"purpose": "crypto-lab snapshot only"}},
@@ -275,6 +284,8 @@ def setup_kms() -> None:
         write_secret(BACKUP_FILE, json.dumps({"token": body["auth"]["client_token"],
                                               "accessor": body["auth"]["accessor"]}, indent=2))
         log(f"백업 토큰 발급: HTTP {status}")
+    else:
+        log("백업 토큰 유효")
 
     if not (APP_ENV.exists() and token_ok(app_token())):
         status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
@@ -580,6 +591,9 @@ def main() -> None:
     a.add_argument("--failed", action="store_true", help="거부와 오류만")
     a.add_argument("--hours", type=float, default=24)
     a.add_argument("--limit", type=int, default=50)
+    for name, text, hours in (("audit-match", "앱 감사 기록과 OpenBao 감사 기록을 맞춰 보기", 1),
+                              ("audit-alerts", "경보 규칙 D01, D02 로 검토할 사건 찾기", 24)):
+        sub.add_parser(name, help=text).add_argument("--hours", type=float, default=hours)
     sub.add_parser("backup", help="키와 DB 를 한 세트로 백업")
     rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
@@ -590,6 +604,9 @@ def main() -> None:
     if args.step in ("backup", "restore", "restore-down"):
         import backup
         backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None))
+    elif args.step in ("audit-match", "audit-alerts"):
+        import audit_check
+        audit_check.main(args.step, args.hours)
     elif args.step == "audit":
         print("시각 | 서버 | 사용자 | 작업 | 자료 회사 | 문서 | 결과 | 사유 | 키 캐시 | 예외 허가 | 요청 번호")
         rows = audit(args.actor, args.doc, args.tenant, args.request, args.failed, args.hours, args.limit)

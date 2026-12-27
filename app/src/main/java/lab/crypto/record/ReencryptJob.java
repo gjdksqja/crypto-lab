@@ -5,9 +5,11 @@ import java.util.UUID;
 
 import lab.crypto.record.RecordService.RecordRow;
 import lab.crypto.web.LabException;
+import lab.crypto.web.RequestIdFilter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -51,7 +53,8 @@ class ReencryptJob implements ApplicationRunner {
             page = oldRecordsAfter(last, Math.min(PAGE, limit - converted - failed));
             for (RecordRow r : page) {
                 last = r.recordId();
-                try {
+                // 문서마다 요청 번호를 붙여 KMS 감사 기록과 이을 수 있게 한다
+                try (var id = MDC.putCloseable(RequestIdFilter.MDC_KEY, UUID.randomUUID().toString())) {
                     records.reencrypt(r);
                     converted++;
                 } catch (LabException e) {

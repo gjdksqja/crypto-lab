@@ -1,0 +1,170 @@
+{
+  "scenario_id": "A02",
+  "title": "합성 사건 13가지에 대한 D01, D02 판정과 오탐, 미탐",
+  "started_at": "2026-12-27T03:00:51.561607+00:00",
+  "steps": [
+    {
+      "step": "D01-a",
+      "alerts": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "expected": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "incident": true,
+      "outcome": "TP"
+    },
+    {
+      "step": "D01-b",
+      "alerts": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "expected": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "incident": true,
+      "outcome": "TP"
+    },
+    {
+      "step": "D01-c",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D01-d",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D01-e",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D01-f",
+      "alerts": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "expected": [
+        [
+          "D01",
+          3
+        ]
+      ],
+      "incident": false,
+      "outcome": "FP"
+    },
+    {
+      "step": "D01-g",
+      "alerts": [],
+      "expected": [],
+      "incident": true,
+      "outcome": "FN"
+    },
+    {
+      "step": "D02-a",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D02-b",
+      "alerts": [
+        [
+          "D02",
+          20
+        ]
+      ],
+      "expected": [
+        [
+          "D02",
+          20
+        ]
+      ],
+      "incident": true,
+      "outcome": "TP"
+    },
+    {
+      "step": "D02-c",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D02-d",
+      "alerts": [],
+      "expected": [],
+      "incident": false,
+      "outcome": "TN"
+    },
+    {
+      "step": "D02-e",
+      "alerts": [
+        [
+          "D02",
+          25
+        ]
+      ],
+      "expected": [
+        [
+          "D02",
+          25
+        ]
+      ],
+      "incident": false,
+      "outcome": "FP"
+    },
+    {
+      "step": "D02-f",
+      "alerts": [],
+      "expected": [],
+      "incident": true,
+      "outcome": "FN"
+    },
+    {
+      "step": "집계 (합성 사건, 정답은 가정)",
+      "TP": 3,
+      "FP": 2,
+      "FN": 2,
+      "TN": 6,
+      "precision": 0.6,
+      "recall": 0.6
+    },
+    {
+      "step": "이어진 거부 6번 / 한 시간 뒤 3번 더",
+      "alerts": [
+        [
+          6
+        ],
+        [
+          6,
+          3
+        ]
+      ]
+    }
+  ],
+  "finished_at": "2026-12-27T03:00:51.561607+00:00"
+}

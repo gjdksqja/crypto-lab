@@ -21,12 +21,12 @@ from test_db01 import sqlstates
 DOC, SECRET = f"AUD-{RUN_ID}", f"AUD 가상 본문 {RUN_ID}"
 
 
-def call(method: str, path: str, actor: str | None = None, body: dict | None = None) -> tuple[int, str, dict]:
+def call(method: str, path: str, actor: str | None = None, body: dict | None = None, base: str = lab.APP_A) -> tuple[int, str, dict]:
     """(상태, 응답 헤더의 요청 번호, 본문)"""
     headers = {"Content-Type": "application/json"}
     if actor:
         headers["Authorization"] = f"Bearer {lab.api_keys()[actor]['api_key']}"
-    req = urllib.request.Request(f"{lab.APP_A}{path}", method=method, headers=headers,
+    req = urllib.request.Request(f"{base}{path}", method=method, headers=headers,
                                  data=json.dumps(body).encode() if body else None)
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:

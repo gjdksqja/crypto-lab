@@ -10,9 +10,11 @@ import java.util.regex.Pattern;
 import lab.crypto.crypto.AesGcm;
 import lab.crypto.web.LabException;
 import lab.crypto.web.ReasonCode;
+import lab.crypto.web.RequestIdFilter;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -29,6 +31,8 @@ import org.springframework.web.client.RestClientResponseException;
  * </ul>
  *
  * 앱 토큰 정책(app-crypto)은 이 두 경로만 허용한다. 응답 본문·토큰은 로그에 남기지 않는다.
+ *
+ * <p>지금 처리하는 요청 번호를 X-Request-Id 로 함께 보낸다. OpenBao 감사 기록과 업무 감사 기록을 이 번호로 잇는다.
  */
 public class TransitClient implements Kms {
 
@@ -82,6 +86,12 @@ public class TransitClient implements Kms {
             Map<String, Object> resp = rest.post()
                     .uri(uri, kekName)
                     .contentType(MediaType.APPLICATION_JSON)
+                    .headers(h -> {
+                        String requestId = MDC.get(RequestIdFilter.MDC_KEY);
+                        if (requestId != null) {
+                            h.set("X-Request-Id", requestId);
+                        }
+                    })
                     .body(body)
                     .retrieve()
                     .body(Map.class);

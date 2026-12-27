@@ -93,13 +93,13 @@ def test_iso02_memory(evidence):
     assert warm[1] == warm[3] == b_alone == (200, "hit") and a_again == (200, "miss")
 
 
-@pytest.mark.scenario("ISO-03", "볼륨은 각자 하나씩이고 서로의 볼륨은 보이지 않는다")
+@pytest.mark.scenario("ISO-03", "볼륨은 서버마다 따로이고 서로의 볼륨은 보이지 않는다")
 def test_iso03_volume(evidence):
-    volumes = {c: [m["Name"] for m in inspect(c)["Mounts"] if m["Type"] == "volume"] for c in (DB, KMS, A, B)}
+    volumes = {c: sorted(m["Name"] for m in inspect(c)["Mounts"] if m["Type"] == "volume") for c in (DB, KMS, A, B)}
     paths = {DB: "/var/lib/postgresql/data", KMS: "/openbao/file"}
     visible = {f"{c} : {owner}": run("exec", c, "sh", "-c", f"[ -n \"$(ls -A {p} 2>/dev/null)\" ]").returncode == 0
                for c in (DB, KMS, A, B) for owner, p in paths.items()}
     evidence.step("컨테이너별 볼륨", volumes=volumes)
     evidence.step("데이터 폴더가 보이는가 (컨테이너 : 데이터 주인)", visible=visible)
-    assert volumes == {DB: ["crypto-lab_postgres-data"], KMS: ["crypto-lab_openbao-data"], A: [], B: []}
+    assert volumes == {DB: ["crypto-lab_postgres-data"], KMS: ["crypto-lab_openbao-audit", "crypto-lab_openbao-data"], A: [], B: []}
     assert {k for k, v in visible.items() if v} == {f"{DB} : {DB}", f"{KMS} : {KMS}"}

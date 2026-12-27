@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원) 완료. 4회차는 1단계(앱 감사 표)까지 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md)
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -28,13 +28,14 @@ C:\dev\crypto-lab
 ├─ compose.yaml                     # 컨테이너 4개 정의 (openbao, postgres, app-a, app-b)
 ├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
-│  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener)
+│  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
 │  └─ policies/
 │     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt 만
 │     ├─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
 │     └─ backup.hcl                 # 백업 정책: 스냅샷만
 ├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
+├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
 ├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교 (lab.py backup / restore 로 실행)
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
@@ -145,6 +146,15 @@ python scripts/lab.py audit --failed
 
 ```powershell
 docker compose logs app-a app-b --no-log-prefix | Select-String 'AUDIT_UNAVAILABLE'
+```
+
+앱 기록과 OpenBao 감사 기록을 맞춰 보고, 검토할 사건을 찾는다. 둘 다 알려 주기만 하고 아무것도 막지 않는다. 설계는 DESIGN.md 16.3, 16.4절.
+
+```powershell
+python scripts/lab.py audit-match --hours 1
+```
+```powershell
+python scripts/lab.py audit-alerts --hours 24
 ```
 
 ## 주의
