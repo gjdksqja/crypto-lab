@@ -1,0 +1,30 @@
+{
+  "scenario_id": "O01-phone",
+  "title": "휴대폰 등록 명령으로 등록하고 로그인한다",
+  "started_at": "2026-12-27T13:33:38.122809+00:00",
+  "steps": [
+    {
+      "step": "등록과 로그인",
+      "results": {
+        "틀린 숫자": "OTP_INVALID",
+        "숫자가 아님": "BAD_REQUEST",
+        "맞는 숫자": null,
+        "같은 숫자로 로그인": "OTP_USED",
+        "다음 숫자로 로그인": null
+      },
+      "sessions_left": 0
+    },
+    {
+      "step": "다시 실행 → --again",
+      "refused": "OTP_ALREADY_ENROLLED",
+      "first_kept": true,
+      "new_secret": true,
+      "stored": "PENDING"
+    },
+    {
+      "step": "터미널 출력에서 비밀 값 검색",
+      "found": false
+    }
+  ],
+  "finished_at": "2026-12-27T13:33:41.522300+00:00"
+}

@@ -35,6 +35,7 @@ C:\dev\crypto-lab
 │     └─ backup.hcl                 # 백업 정책: 스냅샷만
 ├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
+├─ scripts/otp_phone.py             # 휴대폰의 구글 OTP 앱에 등록하는 창 (.venv 의 python 으로 실행)
 ├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
 ├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교 (lab.py backup / restore 로 실행)
 ├─ relay/                           # ★ 중계 서버 (별도 Spring Boot 앱). RelayController.java 하나가 전부
