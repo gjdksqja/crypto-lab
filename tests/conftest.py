@@ -8,6 +8,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -16,6 +17,7 @@ import lab  # noqa: E402
 
 RUN_ID = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 RUN_DIR = lab.RESULTS / "runs" / RUN_ID
+PAIR_TENANT, PAIR_ACTOR = "tenant-c", "carol"  # B02, B03 에서 키를 바꾸는 회사
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -25,6 +27,38 @@ def environment_ready():
     for name, base in lab.APPS.items():
         if lab.http("GET", f"{base}/api/health")[0] != 200:
             pytest.exit(f"{name} 가 응답하지 않습니다. `python scripts/lab.py status` 로 확인하세요.", returncode=2)
+
+
+class Pairs(NamedTuple):
+    first: Path                # K0 + D0 폴더
+    second: Path               # K1 + D1 폴더
+    old_docs: dict[str, str]   # K0 전에 저장한 문서 {번호: 원문}
+    new_docs: dict[str, str]   # KEK 교체 뒤 새 데이터 키로 저장한 문서
+    kek: tuple[int, int]
+    grant: str                 # 첫 백업 때는 유효했고 그 뒤에 회수한 예외 허가 (alice -> 회사 C 의 첫 문서)
+    original: tuple            # 두 번째 백업을 받은 때의 원본 상태
+
+
+@pytest.fixture(scope="session")
+def pairs(tmp_path_factory) -> Pairs:
+    """B02, B03 이 함께 쓰는 백업 두 세트. 그 사이에 원본에서 KEK 교체, 문서 저장, 허가 회수를 한다."""
+    import backup
+
+    def save(kind: str) -> dict[str, str]:
+        docs = {f"B02-{RUN_ID}-{kind}{i}": f"B02 가상 본문 {kind} {i}" for i in range(3)}
+        for no, text in docs.items():
+            assert lab.create_record(PAIR_ACTOR, text, doc_no=no)[0] == 201
+        return docs
+
+    old_docs, kek0 = save("old"), lab.kek_version(PAIR_TENANT)
+    grant = lab.grant_access("alice", PAIR_TENANT, "B03 시험", "manager", doc_no=next(iter(old_docs)))
+    first = backup.backup(tmp_path_factory.mktemp("first"))
+    kek1 = lab.rotate_kek(PAIR_TENANT)
+    lab.switch_dek(PAIR_TENANT)  # 다음 저장에서 새 KEK 버전으로 잠근 데이터 키가 만들어진다. 옛 데이터 키는 재포장하지 않는다
+    new_docs = save("new")
+    assert lab.revoke_access(grant)
+    second = backup.backup(tmp_path_factory.mktemp("second"))
+    return Pairs(first, second, old_docs, new_docs, (kek0, kek1), grant, (backup.db_state(), backup.kek_versions()))
 
 
 @contextmanager

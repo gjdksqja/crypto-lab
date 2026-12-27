@@ -15,7 +15,7 @@ import time
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import lab
@@ -30,6 +30,10 @@ RESTORE_APP = "http://127.0.0.1:8181"
 
 DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
 TABLES = ("tenant", "app_user", "dek", "record", "access_grant")
+
+# 복구 목표 (DESIGN.md 15.4절). 실습에서 정한 값이다
+RPO = timedelta(hours=24)    # 잃어도 되는 시간: 마지막 백업부터 장애까지
+RTO = timedelta(minutes=10)  # 복구에 써도 되는 시간: 복원 시작부터 검증이 끝날 때까지
 
 
 # ---------------------------------------------------------------- 도구
@@ -183,7 +187,7 @@ def read_all(base: str, rows: list[list[str]]) -> dict[str, tuple]:
         conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=30)
         try:
             found = {}
-            for record_id, tenant in part:
+            for record_id, tenant, *_ in part:
                 conn.request("GET", f"/api/records/{record_id}", headers={"Authorization": f"Bearer {reader[tenant]}"})
                 resp = conn.getresponse()
                 body = json.loads(resp.read())
@@ -196,26 +200,47 @@ def read_all(base: str, rows: list[list[str]]) -> dict[str, tuple]:
         return {k: v for part in pool.map(read, [rows[i::8] for i in range(8)]) for k, v in part.items()}
 
 
+def reopened_access() -> list[str]:
+    """원본에서는 회수하거나 차단했는데 복원본에서는 다시 열린 것. 과거로 돌아가면 그 뒤의 회수도 사라진다."""
+    sql = ("SELECT 'grant ' || grant_id FROM access_grant WHERE expires_at > now() AND revoked_at IS {0} "
+           "UNION ALL SELECT 'tenant ' || tenant_id FROM tenant WHERE blocked_at IS {0};")
+    closed, opened = lab.psql(sql.format("NOT NULL")), lab.psql(sql.format("NULL"), RESTORE)
+    return sorted(set(closed.splitlines()) & set(opened.splitlines()))
+
+
 def compare(manifest: dict) -> dict:
     """복원한 환경을 백업 목록, 원본, 고정 문서와 비교한다."""
-    keks = kek_versions(RESTORE_BAO)
+    keks, original_keks = kek_versions(RESTORE_BAO), kek_versions()
+    tables, original_tables = db_state(RESTORE), db_state()
     # 데이터 키를 잠근 KEK 버전이 복원한 OpenBao 에 없는 문서. 읽어 보기 전에 DB 만으로 계산한다
     known = ", ".join(f"({lab.quote(k)}, {v})" for k, v in keks.items())
     no_key = set(lab.psql("SELECT r.record_id FROM record r JOIN dek d USING (dek_id) "
                           f"LEFT JOIN (VALUES {known}) k(name, version) ON k.name = d.kek_name "
                           "WHERE d.kek_version > coalesce(k.version, 0);", RESTORE).splitlines())
-    rows = [r.split("|") for r in lab.psql("SELECT record_id, tenant_id FROM record;").splitlines()]
+    listing = "SELECT record_id, tenant_id, extract(epoch FROM created_at) FROM record;"
+    rows, copied = ([r.split("|") for r in lab.psql(listing, where).splitlines()] for where in ((), RESTORE))
     original, restored = read_all(lab.APP_A, rows), read_all(RESTORE_APP, rows)
     differ = {k for k in original if original[k] != restored[k]}
+    # 백업 뒤에 저장한 문서: 복원본에 없고, 복원본의 가장 최근 문서보다 나중에 저장했다. 더 오래된 문서가 없으면 설명되지 않는 차이다
+    copied_ids, newest = {r[0] for r in copied}, max((float(r[2]) for r in copied), default=0.0)
+    after = {r[0]: r for r in rows if r[0] not in copied_ids and float(r[2]) > newest
+             and restored[r[0]][:2] == (404, "RECORD_NOT_FOUND")}
+    saved_at = sorted(datetime.fromtimestamp(float(r[2]), timezone.utc).isoformat(timespec="seconds") for r in after.values())
     seeds = json.loads((lab.RESULTS / "seed-manifest.json").read_text(encoding="utf-8"))
     return {
-        "tables_match_manifest": db_state(RESTORE) == manifest["tables"],
+        "tables_match_manifest": tables == manifest["tables"],
+        "tables_changed_since": [t for t in TABLES if tables[t] != original_tables[t]],
+        "kek_rotated_since": [k for k, v in original_keks.items() if keks[k] != v],
         "missing_kek": [k for k, v in manifest["needed_kek_versions"].items() if keks.get(k, 0) < v],
         "documents": len(rows),
         "documents_differ": len(differ),
         "documents_without_key": len(no_key),
-        # 키가 없는 것으로 설명되지 않는 차이. {"원본 상태 -> 복원본 상태": 건수}
-        "differ_for_other_reason": dict(Counter(f"{original[k][:2]} -> {restored[k][:2]}" for k in differ - no_key)),
+        "documents_after_backup": dict(Counter(r[1] for r in after.values())),  # {회사: 건수}
+        "documents_after_backup_saved_at": [saved_at[0], saved_at[-1]] if saved_at else [],  # 처음과 마지막
+        "documents_only_in_restored": len(copied_ids - original.keys()),
+        "access_reopened": reopened_access(),
+        # 키가 없는 것과 백업 뒤에 저장한 것으로 설명되지 않는 차이. {"원본 상태 -> 복원본 상태": 건수}
+        "differ_for_other_reason": dict(Counter(f"{original[k][:2]} -> {restored[k][:2]}" for k in differ - no_key - after.keys())),
         "readable_without_key": sum(restored.get(k, (0,))[0] == 200 for k in no_key),
         "readable": sum(v[0] == 200 for v in restored.values()),
         "unreadable_in_both": sum(original[k][0] != 200 and restored[k][0] != 200 for k in original),
@@ -226,12 +251,24 @@ def compare(manifest: dict) -> dict:
 
 
 def verdict(r: dict) -> str:
-    """complete: 원본과 같음. partial: 다른 문서가 모두 키가 없어서 못 읽는 것으로 설명됨. mismatch: 설명되지 않는 차이가 있음."""
-    if not r["tables_match_manifest"] or r["differ_for_other_reason"] or r["readable_without_key"]:
+    """complete: 원본과 같음. past: 백업한 때까지는 맞고 그 뒤의 변경만 없음. partial: 키가 없어 못 읽는 문서가 있음.
+    mismatch: 설명되지 않는 차이가 있음."""
+    if (not r["tables_match_manifest"] or r["differ_for_other_reason"] or r["readable_without_key"]
+            or r["documents_only_in_restored"]):
         return "mismatch"
     if r["missing_kek"] or r["documents_without_key"]:
         return "partial"
-    return "complete" if r["fixed_documents_correct"] == r["fixed_documents"] else "mismatch"
+    if r["fixed_documents_correct"] != r["fixed_documents"]:
+        return "mismatch"
+    return "past" if r["tables_changed_since"] or r["kek_rotated_since"] else "complete"
+
+
+def recovery(manifest: dict, started: datetime, verified: datetime) -> dict:
+    """복구 목표와 비교. 복원을 시작한 때를 장애가 난 때로 본다."""
+    lost, spent = started - datetime.fromisoformat(manifest["created_at"]), verified - started
+    return {"restore_point": manifest["created_at"],
+            "lost_minutes": round(lost.total_seconds() / 60, 1), "rpo_met": lost <= RPO,
+            "seconds_to_verified": round(spent.total_seconds(), 1), "rto_met": spent <= RTO}
 
 
 def restore_down() -> None:
@@ -247,6 +284,7 @@ def find(name: str) -> Path:
 
 VERDICTS = {
     "complete": "원본과 일치. 확인이 끝나면 restore-down",
+    "past": "과거 시점으로 복원됨: 백업 뒤의 변경은 들어 있지 않음. 빠진 문서와 다시 열린 권한(access_reopened)을 확인하고 결정하세요",
     "partial": "부분 복구: 키가 없어 못 읽는 문서가 있음. 서비스에 열지 말고, 짝이 맞는 키 백업을 찾으세요",
     "mismatch": "원본과 다름. 서비스에 쓰지 마세요",
 }
@@ -266,8 +304,10 @@ def main(step: str, source: str | None, keys: str | None = None) -> None:
             raise SystemExit("[lab] 백업이 없습니다")
         path, key_path = find(source or found[-1].name), find(keys) if keys else None
         lab.log(f"복원 시작: {path.name}" + (f", 키만 {keys}" if keys else ""))
+        started = datetime.now(timezone.utc)
         done = restore(path, key_path)
         result = compare(done["manifest"])
+        result |= recovery(done["manifest"], started, datetime.now(timezone.utc))
         lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (읽기만 가능)")
         for k, v in result.items():
             lab.log(f"  {k}: {v}")

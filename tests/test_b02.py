@@ -7,41 +7,14 @@
 from __future__ import annotations
 
 import shutil
-from typing import NamedTuple
 
 import pytest
 
 import backup
 import lab
-from conftest import RUN_ID
+from conftest import PAIR_ACTOR as ACTOR, PAIR_TENANT as TENANT, RUN_ID
 
-TENANT, ACTOR, KEK = "tenant-c", "carol", "tenant-c-kek"
-
-
-class Pairs(NamedTuple):
-    first: object              # K0 + D0 폴더
-    second: object             # K1 + D1 폴더
-    old_docs: dict[str, str]   # K0 전에 저장한 문서 {번호: 원문}
-    new_docs: dict[str, str]   # KEK 교체 뒤 새 데이터 키로 저장한 문서
-    kek: tuple[int, int]
-    original: tuple            # 두 번째 백업을 받은 때의 원본 상태
-
-
-@pytest.fixture(scope="module")
-def pairs(tmp_path_factory) -> Pairs:
-    def save(kind: str) -> dict[str, str]:
-        docs = {f"B02-{RUN_ID}-{kind}{i}": f"B02 가상 본문 {kind} {i}" for i in range(3)}
-        for no, text in docs.items():
-            assert lab.create_record(ACTOR, text, doc_no=no)[0] == 201
-        return docs
-
-    old_docs, kek0 = save("old"), lab.kek_version(TENANT)
-    first = backup.backup(tmp_path_factory.mktemp("first"))
-    kek1 = lab.rotate_kek(TENANT)
-    lab.switch_dek(TENANT)  # 다음 저장에서 새 KEK 버전으로 잠근 데이터 키가 만들어진다. 옛 데이터 키는 재포장하지 않는다
-    new_docs = save("new")
-    second = backup.backup(tmp_path_factory.mktemp("second"))
-    return Pairs(first, second, old_docs, new_docs, (kek0, kek1), (backup.db_state(), backup.kek_versions()))
+KEK = lab.TENANTS[TENANT]
 
 
 @pytest.mark.scenario("B02-files", "옛 키 파일을 새 백업 폴더에 섞어 넣으면 복원 전에 거부한다")

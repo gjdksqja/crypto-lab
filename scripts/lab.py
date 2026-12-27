@@ -367,9 +367,9 @@ def read_doc(actor: str, doc_no: str, base: str = APP_A) -> tuple[int, dict]:
     return http("GET", f"{base}/api/records/by-doc-no/{doc_no}", headers={"Authorization": f"Bearer {key}"})
 
 
-def read_from_tenant(actor: str, tenant: str, doc_no: str) -> tuple[int, dict]:
+def read_from_tenant(actor: str, tenant: str, doc_no: str, base: str = APP_A) -> tuple[int, dict]:
     key = api_keys()[actor]["api_key"]
-    return http("GET", f"{APP_A}/api/tenants/{tenant}/records/by-doc-no/{doc_no}",
+    return http("GET", f"{base}/api/tenants/{tenant}/records/by-doc-no/{doc_no}",
                 headers={"Authorization": f"Bearer {key}"})
 
 

@@ -1,15 +1,15 @@
 {
   "scenario_id": "K01",
   "title": "두 회사의 같은 문서 번호 저장, 앱 재시작 후 조회, DB 원문 0건",
-  "started_at": "2026-12-26T15:30:04.562892+00:00",
+  "started_at": "2026-12-27T01:34:30.581026+00:00",
   "steps": [
     {
       "step": "POST 같은 doc_no",
-      "doc_no": "D7-20261226T152750Z",
+      "doc_no": "D7-20261227T013115Z",
       "status_a": 201,
       "status_b": 201,
-      "record_id_a": "03c59534-be01-44d1-b620-25f06e9a38a8",
-      "record_id_b": "d48ff730-6e76-43e7-ade3-9d5e58ea69b7",
+      "record_id_a": "fb1ef90d-16fe-40a2-8123-c6d49c46a439",
+      "record_id_b": "0a0b9fab-9cc5-45e0-b16f-17aaf54ed4f7",
       "dek_id_a": "4c3003a8-a542-448c-9bb3-c037c00ca2e3",
       "dek_id_b": "af7b50f6-c756-4c2d-b14b-c1158432f1fa"
     },
@@ -24,23 +24,23 @@
     {
       "step": "GET by-doc-no (재시작 후)",
       "actor": "amy",
-      "doc_no": "D7-20261226T152750Z",
+      "doc_no": "D7-20261227T013115Z",
       "status": 200,
-      "record_id": "03c59534-be01-44d1-b620-25f06e9a38a8",
+      "record_id": "fb1ef90d-16fe-40a2-8123-c6d49c46a439",
       "own_content": true
     },
     {
       "step": "GET by-doc-no (재시작 후)",
       "actor": "ben",
-      "doc_no": "D7-20261226T152750Z",
+      "doc_no": "D7-20261227T013115Z",
       "status": 200,
-      "record_id": "d48ff730-6e76-43e7-ade3-9d5e58ea69b7",
+      "record_id": "0a0b9fab-9cc5-45e0-b16f-17aaf54ed4f7",
       "own_content": true
     },
     {
       "step": "GET 회사 A 에만 있는 doc_no",
       "actor": "bob",
-      "doc_no": "A1-20261226T152750Z",
+      "doc_no": "A1-20261227T013115Z",
       "status": 404,
       "reason_code": "RECORD_NOT_FOUND",
       "audit_kms_ops": [],
@@ -54,5 +54,5 @@
       "search_method_verified": true
     }
   ],
-  "finished_at": "2026-12-26T15:30:09.264561+00:00"
+  "finished_at": "2026-12-27T01:34:36.299805+00:00"
 }
