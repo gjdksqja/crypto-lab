@@ -1,0 +1,20 @@
+{
+  "scenario_id": "O03-guess",
+  "title": "틀린 숫자 20개를 동시에 보내도 5개까지만 비교한다",
+  "started_at": "2026-12-27T13:11:08.986853+00:00",
+  "steps": [
+    {
+      "step": "틀린 숫자 20개 동시 → 맞는 숫자",
+      "results": {
+        "(429, 'OTP_LOCKED')": 15,
+        "(401, 'OTP_INVALID')": 5
+      },
+      "right": [
+        429,
+        "OTP_LOCKED"
+      ],
+      "new_sessions": 0
+    }
+  ],
+  "finished_at": "2026-12-27T13:11:10.761039+00:00"
+}

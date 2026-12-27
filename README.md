@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차 OTP는 등록과 로그인(O01)까지 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차 OTP는 자동 시험(O01~O04)까지 완료, 휴대폰 등록은 남음 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.

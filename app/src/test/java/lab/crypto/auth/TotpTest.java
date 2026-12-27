@@ -33,6 +33,17 @@ class TotpTest {
         assertEquals(OptionalLong.of(epochSecond / 30), Totp.matchingStep(SECRET, eightDigits.substring(2), at));
     }
 
+    /** O02 — 구간이 바뀌는 순간(120초) 앞뒤 1밀리초에서, 받는 숫자가 정확히 한 칸 옮겨지는가. */
+    @ParameterizedTest
+    @CsvSource({"119999, 2, 4", "120000, 3, 5", "149999, 3, 5", "150000, 4, 6"})
+    void acceptedStepsMoveByOneAtTheBoundary(long epochMilli, long first, long last) {
+        for (long step = 0; step <= 8; step++) {
+            String code = Totp.codeAt(SECRET, Instant.ofEpochSecond(step * 30));
+            OptionalLong expected = step >= first && step <= last ? OptionalLong.of(step) : OptionalLong.empty();
+            assertEquals(expected, Totp.matchingStep(SECRET, code, Instant.ofEpochMilli(epochMilli)), "step " + step);
+        }
+    }
+
     @Test
     void wrongCodeMatchesNothing() {
         assertEquals(OptionalLong.empty(), Totp.matchingStep(SECRET, "000000", Instant.ofEpochSecond(59)));

@@ -1,0 +1,39 @@
+{
+  "scenario_id": "O02-expiry",
+  "title": "만료된 대기표, 등록 번호, 확인하지 않은 등록은 쓸 수 없다",
+  "started_at": "2026-12-27T13:10:40.237529+00:00",
+  "steps": [
+    {
+      "step": "맞는 숫자를 만료된 대기표, 없는 대기표로",
+      "results": [
+        [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ],
+        [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ]
+      ],
+      "new_sessions": 0
+    },
+    {
+      "step": "만료된 등록 번호, 등록하고 10분 1초 뒤 확인, 9분 뒤 확인",
+      "results": [
+        [
+          403,
+          "ENROLL_CODE_INVALID"
+        ],
+        [
+          403,
+          "OTP_NOT_ENROLLED"
+        ],
+        [
+          204,
+          null
+        ]
+      ]
+    }
+  ],
+  "finished_at": "2026-12-27T13:10:43.803481+00:00"
+}

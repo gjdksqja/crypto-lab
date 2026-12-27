@@ -1,7 +1,7 @@
 {
   "scenario_id": "T1-06",
   "title": "키가 캐시에 없을 때 OpenBao 중지·sealed 상태에서 fail-closed",
-  "started_at": "2026-12-27T12:06:26.861204+00:00",
+  "started_at": "2026-12-27T13:11:18.704794+00:00",
   "steps": [
     {
       "step": "docker compose restart app-a (캐시 비움)"
@@ -11,7 +11,7 @@
     },
     {
       "step": "GET while stopped",
-      "record_id": "275860bd-ec47-4346-b1fc-856841d6bf4b",
+      "record_id": "8a7ba730-0dee-4567-9b9f-e30084433bdb",
       "status": 503,
       "reason_code": "KMS_UNAVAILABLE",
       "response_has_value": false
@@ -27,15 +27,15 @@
     },
     {
       "step": "GET while sealed",
-      "record_id": "275860bd-ec47-4346-b1fc-856841d6bf4b",
+      "record_id": "8a7ba730-0dee-4567-9b9f-e30084433bdb",
       "status": 503,
       "reason_code": "KMS_UNAVAILABLE"
     },
     {
       "step": "unseal 후 GET",
-      "record_id": "275860bd-ec47-4346-b1fc-856841d6bf4b",
+      "record_id": "8a7ba730-0dee-4567-9b9f-e30084433bdb",
       "status": 200
     }
   ],
-  "finished_at": "2026-12-27T12:06:40.508193+00:00"
+  "finished_at": "2026-12-27T13:11:29.207604+00:00"
 }

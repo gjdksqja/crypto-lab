@@ -151,7 +151,7 @@ def sessions() -> set[str]:
     return set(lab.psql("SELECT primary_id FROM spring_session;").splitlines())
 
 
-def audit_rows(request_id: str) -> list[dict]:
+def audit_rows(*request_ids: str) -> list[dict]:
     out = lab.psql("SELECT row_to_json(e) FROM audit_event e "
-                   f"WHERE request_id = {lab.quote(request_id)};", user="lab_audit")
+                   f"WHERE request_id IN ({', '.join(map(lab.quote, request_ids))});", user="lab_audit")
     return [json.loads(line) for line in out.splitlines()]
