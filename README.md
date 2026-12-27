@@ -102,7 +102,7 @@ python -m venv .venv
 
 ## 재시작 · 종료
 
-PC 재부팅이나 `docker compose restart openbao` 뒤에는 OpenBao가 **sealed** 상태로 올라온다(자동 unseal 없음). 다음 명령으로 푼다.
+PC 재부팅, Docker Desktop이나 WSL 종료, `docker compose restart openbao` 뒤에는 OpenBao가 **sealed** 상태로 올라온다(자동 unseal 없음). 다음 명령으로 푼다.
 
 ```powershell
 docker compose up -d
