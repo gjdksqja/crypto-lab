@@ -1,0 +1,52 @@
+{
+  "scenario_id": "TOK-01",
+  "title": "앱이 자기 토큰을 연장하고, 토큰을 폐기하면 다른 토큰으로 넘어가지 않고 막힌다",
+  "started_at": "2026-12-27T05:59:45.365646+00:00",
+  "steps": [
+    {
+      "step": "실제 앱 토큰",
+      "period_days": 30.0,
+      "days_left": 30.0,
+      "policies": [
+        "app-crypto",
+        "default"
+      ]
+    },
+    {
+      "step": "발급 후 주기보다 오래 지난 뒤",
+      "seconds": 30,
+      "period": 25,
+      "renewed_by_app_alive": true,
+      "not_renewed_alive": false,
+      "read": [
+        200,
+        null
+      ]
+    },
+    {
+      "step": "토큰 폐기 뒤",
+      "blocked_after_seconds": 0.4,
+      "cache_check_seconds": 2,
+      "read": [
+        502,
+        "KMS_FORBIDDEN"
+      ],
+      "renewal_refused": true,
+      "other_servers": {
+        "app-a": [
+          200,
+          null
+        ],
+        "app-b": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "step": "서버 로그에서 찾은 토큰",
+      "found": 0
+    }
+  ],
+  "finished_at": "2026-12-27T06:00:20.656009+00:00"
+}

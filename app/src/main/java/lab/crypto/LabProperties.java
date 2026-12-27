@@ -16,6 +16,7 @@ public record LabProperties(
         int dekCacheMaxEntries,
         Duration kmsConnectTimeout,
         Duration kmsReadTimeout,
+        Duration kmsTokenRenewInterval,
         int maxValueBytes,
         Duration auditTimeout) {
 

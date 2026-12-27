@@ -64,12 +64,13 @@ def pairs(tmp_path_factory) -> Pairs:
 
 
 @contextmanager
-def temp_servers(specs: dict[str, tuple[int, dict[str, str]]]):
-    """app-b 와 같은 이미지·설정에 환경 변수만 다른 임시 서버. {이름: (포트, 환경 변수)}"""
+def temp_servers(specs: dict[str, tuple[int, dict[str, str | None]]]):
+    """app-b 와 같은 이미지·설정에 환경 변수만 다른 임시 서버. {이름: (포트, 환경 변수)}
+    값이 None 이면 이 프로세스의 환경 변수를 넘긴다. 토큰이 명령줄이나 오류 메시지에 남지 않게 할 때 쓴다."""
     names = [f"crypto-lab-{n}" for n in specs]
     try:
         for name, (port, env) in specs.items():
-            flags = [x for k, v in {**env, "LAB_INSTANCE_ID": name}.items() for x in ("-e", f"{k}={v}")]
+            flags = [x for k, v in {**env, "LAB_INSTANCE_ID": name}.items() for x in ("-e", k if v is None else f"{k}={v}")]
             lab.compose("run", "-d", "--rm", "--no-deps", "--name", f"crypto-lab-{name}",
                         "-p", f"127.0.0.1:{port}:8080", *flags, "app-b", capture=True)
         for name, (port, _) in specs.items():

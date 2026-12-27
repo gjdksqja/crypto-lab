@@ -7,6 +7,7 @@ services:
     ports: !reset []
     environment:
       LAB_INSTANCE_ID: restore-app-a
+      LAB_OPENBAO_TOKEN: ${LAB_RESTORE_TOKEN:-}  # backup.py 가 복원한 OpenBao 에서 새로 발급한다. 파일에 남기지 않는다
 
   # PC 에서 복원 환경으로 들어가는 문. 받은 연결을 정해진 두 곳으로 전달만 한다
   door:

@@ -169,7 +169,12 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     audit_events = int(lab.psql(AUDIT_COUNT, RESTORE))
     if audit_events < manifest.get("audit_events", 0):  # 감사 표가 생기기 전의 백업에는 이 값이 없다
         raise RuntimeError(f"감사 기록이 모자랍니다: {audit_events}건 / {manifest['audit_events']}건 이상")
-    lab.compose("up", "-d", "--no-build", "--no-deps", "app-a", project=RESTORE, capture=True)
+    # 원본의 앱 토큰은 백업 뒤에 바뀌었을 수 있고, 그러면 복원한 OpenBao 는 그 토큰을 모른다. 복원 환경 전용으로 새로 발급한다
+    os.environ["LAB_RESTORE_TOKEN"] = lab.issue_token("app", RESTORE_BAO)["token"]
+    try:
+        lab.compose("up", "-d", "--no-build", "--no-deps", "app-a", project=RESTORE, capture=True)
+    finally:
+        del os.environ["LAB_RESTORE_TOKEN"]
     lab.wait_app("복원한 앱", RESTORE_APP)
     return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1), "audit_events": audit_events}
 

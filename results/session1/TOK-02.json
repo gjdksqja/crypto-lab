@@ -1,0 +1,38 @@
+{
+  "scenario_id": "TOK-02",
+  "title": "요청을 받는 중에 토큰을 바꿔도 실패가 없고, 옛 토큰은 거부된다",
+  "started_at": "2026-12-27T06:00:20.657607+00:00",
+  "steps": [
+    {
+      "step": "토큰 세 개를 바꾸는 동안 중계 서버로 조회",
+      "rotate_seconds": 7.4,
+      "requests": 416,
+      "responses": {
+        "(200, None)": 416
+      },
+      "served_by": {
+        "app-a": 20,
+        "app-b": 20
+      }
+    },
+    {
+      "step": "교체 뒤",
+      "old_tokens": {
+        "app": 403,
+        "kms-admin": 403,
+        "backup": 403
+      },
+      "changed": {
+        "app": true,
+        "kms-admin": true,
+        "backup": true
+      },
+      "new_tokens_work": {
+        "app": true,
+        "kms-admin": true
+      },
+      "tokens_without_owner": 0
+    }
+  ],
+  "finished_at": "2026-12-27T06:00:40.502419+00:00"
+}

@@ -1,0 +1,26 @@
+{
+  "scenario_id": "TOK-02-fail",
+  "title": "새 토큰이 동작하지 않으면 교체를 멈추고 옛 토큰으로 되돌린다",
+  "started_at": "2026-12-27T06:00:40.503992+00:00",
+  "steps": [
+    {
+      "step": "권한이 틀린 토큰으로 교체 시도",
+      "refused": {
+        "app": "교체 중단, 옛 토큰으로 되돌림: app-a 가 새 토큰으로 문서를 읽지 못했습니다",
+        "kms-admin": "새 kms-admin 토큰에 필요한 권한이 없어 바꾸지 않았습니다",
+        "backup": "새 backup 토큰에 필요한 권한이 없어 바꾸지 않았습니다"
+      },
+      "old_token_kept": {
+        "app": true,
+        "kms-admin": true,
+        "backup": true
+      },
+      "servers_read_documents": {
+        "app-a": true,
+        "app-b": true
+      },
+      "tokens_without_owner": 0
+    }
+  ],
+  "finished_at": "2026-12-27T06:00:47.712272+00:00"
+}

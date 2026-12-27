@@ -61,8 +61,9 @@ class KmsRegistryTest {
         assertFalse(props("openbao-transit").toString().contains("secret-marker"));
     }
 
-    private static LabProperties props(String type) {
+    static LabProperties props(String type) {
         return new LabProperties("t", Map.of("x", new LabProperties.KmsProps(type, "http://localhost", "secret-marker")),
-                "x", 1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), 1, Duration.ofSeconds(3));
+                "x", 1, Duration.ofHours(1), 32, Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofHours(12), 1,
+                Duration.ofSeconds(3));
     }
 }

@@ -4,6 +4,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,7 +31,7 @@ import org.springframework.web.client.RestClientResponseException;
  *   <li>DEK 풀기: POST /v1/transit/decrypt/:kek  {ciphertext: wrapped} → 평문 DEK(base64)</li>
  * </ul>
  *
- * 앱 토큰 정책(app-crypto)은 이 두 경로만 허용한다. 응답 본문·토큰은 로그에 남기지 않는다.
+ * 앱 토큰으로는 이 두 경로와 자기 토큰의 연장만 할 수 있다. 응답 본문·토큰은 로그에 남기지 않는다.
  *
  * <p>지금 처리하는 요청 번호를 X-Request-Id 로 함께 보낸다. OpenBao 감사 기록과 업무 감사 기록을 이 번호로 잇는다.
  */
@@ -68,6 +69,15 @@ public class TransitClient implements Kms {
         return decodeKey(string(data, "plaintext"));
     }
 
+    @Override
+    public Optional<Duration> renewToken() {
+        if (call("/auth/token/renew-self", Map.of()).get("auth") instanceof Map<?, ?> auth
+                && auth.get("lease_duration") instanceof Number seconds) {
+            return Optional.of(Duration.ofSeconds(seconds.longValue()));
+        }
+        throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+    }
+
     /** "vault:v3:..." → 3. wrapped DEK 가 어느 KEK 버전으로 감싸졌는지 나타낸다. */
     public static int versionOf(String wrapped) {
         Matcher m = VERSION.matcher(wrapped);
@@ -79,12 +89,20 @@ public class TransitClient implements Kms {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> post(String uri, String kekName, Map<String, Object> body) {
+        if (!(call(uri, body, kekName).get("data") instanceof Map<?, ?> data)) {
+            throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
+        }
+        return (Map<String, Object>) data;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> call(String uri, Map<String, Object> body, Object... uriVariables) {
         if (!configured) {
             throw new LabException(HttpStatus.SERVICE_UNAVAILABLE, ReasonCode.KMS_NOT_CONFIGURED);
         }
         try {
             Map<String, Object> resp = rest.post()
-                    .uri(uri, kekName)
+                    .uri(uri, uriVariables)
                     .contentType(MediaType.APPLICATION_JSON)
                     .headers(h -> {
                         String requestId = MDC.get(RequestIdFilter.MDC_KEY);
@@ -95,11 +113,7 @@ public class TransitClient implements Kms {
                     .body(body)
                     .retrieve()
                     .body(Map.class);
-            Object data = resp == null ? null : resp.get("data");
-            if (!(data instanceof Map)) {
-                throw new LabException(HttpStatus.BAD_GATEWAY, ReasonCode.KMS_ERROR);
-            }
-            return (Map<String, Object>) data;
+            return resp == null ? Map.of() : resp;
         } catch (RestClientResponseException e) {
             int status = e.getStatusCode().value();
             if (status >= 500 || status == 429) { // 503 = sealed 포함, 429 = 요청 한도 초과 (거부가 아니라 잠시 못 받는 상태)

@@ -11,6 +11,7 @@
     python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
     python scripts/lab.py audit-match [--hours 1] | audit-alerts [--hours 24]   # 앱과 키 서버의 기록 맞춰 보기, 경보 규칙
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
+    python scripts/lab.py tokens | token-rotate app|kms-admin|backup | token-prune   # 토큰의 남은 기간, 교체, 주인 없는 토큰 폐기
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
 원칙:
@@ -281,45 +282,13 @@ def setup_kms() -> None:
     status, _ = http("POST", f"{BAO_ADDR}/v1/sys/config/auditing/request-headers/X-Request-Id", {"hmac": False}, token=root)
     log(f"감사 기록에 요청 번호 남기기: HTTP {status}")
 
-    # 3) 관리자 토큰, 앱 토큰 (root 토큰은 앱에 주지 않는다)
-    def token_ok(tok: str) -> bool:
-        return http("GET", f"{BAO_ADDR}/v1/auth/token/lookup-self", token=tok)[0] == 200
-
-    if not (ADMIN_FILE.exists() and token_ok(admin_token())):
-        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
-                            {"policies": ["kms-admin"], "ttl": "720h", "no_parent": True,
-                             "display_name": "kms-admin", "meta": {"purpose": "crypto-lab key management"}},
-                            token=root)
-        write_secret(ADMIN_FILE, json.dumps({"token": body["auth"]["client_token"],
-                                             "accessor": body["auth"]["accessor"]}, indent=2))
-        log(f"관리자 토큰 발급: HTTP {status}")
-    else:
-        log("관리자 토큰 유효")
-
-    def backup_token_ok() -> bool:  # 스냅샷만 받을 수 있어 자기 상태를 조회하지 못하므로 root 가 대신 확인한다
-        accessor = json.loads(BACKUP_FILE.read_text(encoding="utf-8"))["accessor"]
-        return http("POST", f"{BAO_ADDR}/v1/auth/token/lookup-accessor", {"accessor": accessor}, token=root)[0] == 200
-
-    if not (BACKUP_FILE.exists() and backup_token_ok()):
-        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
-                            {"policies": ["backup"], "no_default_policy": True, "ttl": "720h", "no_parent": True,
-                             "display_name": "backup", "meta": {"purpose": "crypto-lab snapshot only"}},
-                            token=root)
-        write_secret(BACKUP_FILE, json.dumps({"token": body["auth"]["client_token"],
-                                              "accessor": body["auth"]["accessor"]}, indent=2))
-        log(f"백업 토큰 발급: HTTP {status}")
-    else:
-        log("백업 토큰 유효")
-
-    if not (APP_ENV.exists() and token_ok(app_token())):
-        status, body = http("POST", f"{BAO_ADDR}/v1/auth/token/create",
-                            {"policies": ["app-crypto"], "ttl": "720h", "no_parent": True,
-                             "display_name": "app-crypto", "meta": {"purpose": "crypto-lab app"}},
-                            token=root)
-        write_secret(APP_ENV, f"LAB_OPENBAO_TOKEN={body['auth']['client_token']}\n")
-        log(f"앱 토큰 발급: HTTP {status} → crypto-lab-secrets/app.env")
-    else:
-        log("앱 토큰 유효")
+    # 3) 앱, 키 관리자, 백업 토큰 (root 토큰은 앱에 주지 않는다)
+    for name, path in TOKEN_FILES.items():
+        if path.exists() and token_state(TOKEN_READERS[name]()):
+            log(f"{name} 토큰 유효")
+        else:
+            save_token(name, issue_token(name))
+            log(f"{name} 토큰 발급 → crypto-lab-secrets/{path.name}")
 
     # 4) 회사별 KEK 생성 — 관리자 토큰으로 (export/평문 백업 불가, 삭제 불가)
     admin = admin_token()
@@ -332,6 +301,139 @@ def setup_kms() -> None:
                          {"type": "aes256-gcm96", "exportable": False, "allow_plaintext_backup": False},
                          token=admin)
         log(f"KEK {kek} 생성: HTTP {status}")
+
+
+# ---------------------------------------------------------------- OpenBao 토큰 (DESIGN.md 20절)
+
+# 앱 토큰은 주기 토큰이다. 앱이 연장하는 동안은 만료되지 않고, 30일 넘게 연장하지 못하면 만료된다.
+# 나머지는 사람이 가끔 쓰므로 30일 뒤 그냥 만료되게 두고, 그 전에 새로 발급한다
+TOKENS = {
+    "app": {"policies": ["app-crypto"], "period": "720h"},
+    "kms-admin": {"policies": ["kms-admin"], "ttl": "720h"},
+    "backup": {"policies": ["backup"], "ttl": "720h", "no_default_policy": True},
+}
+TOKEN_FILES = {"app": APP_ENV, "kms-admin": ADMIN_FILE, "backup": BACKUP_FILE}
+TOKEN_READERS = {"app": app_token, "kms-admin": admin_token, "backup": backup_token}
+# 새 토큰이 할 수 있어야 하는 일. 앱 토큰은 실제로 문서를 읽어 확인한다
+TOKEN_NEEDS = {"kms-admin": ("transit/keys/tenant-a-kek", "update"), "backup": ("sys/storage/raft/snapshot", "read")}
+EXPIRY_WARNING_DAYS = 7
+
+
+def issue_token(name: str, addr: str = BAO_ADDR, **changes) -> dict:
+    """새 토큰을 발급한다. 토큰 값이 들어 있으므로 화면이나 결과 파일에 남기지 않는다."""
+    status, body = http("POST", f"{addr}/v1/auth/token/create",
+                        TOKENS[name] | {"no_parent": True, "display_name": name, "meta": {"purpose": f"crypto-lab {name}"}} | changes,
+                        token=root_token())
+    if status != 200:
+        raise RuntimeError(f"{name} 토큰 발급 실패: HTTP {status}")
+    return {"token": body["auth"]["client_token"], "accessor": body["auth"]["accessor"]}
+
+
+def save_token(name: str, issued: dict) -> None:
+    write_secret(TOKEN_FILES[name], f"LAB_OPENBAO_TOKEN={issued['token']}\n" if name == "app" else json.dumps(issued, indent=2))
+
+
+def token_state(token: str, addr: str = BAO_ADDR) -> dict | None:
+    """토큰의 상태(남은 초 ttl, 만료 시각, 정책). 만료됐거나 폐기됐으면 None. 토큰 값은 돌려주지 않는다."""
+    status, body = http("POST", f"{addr}/v1/auth/token/lookup", {"token": token}, token=root_token())
+    if status not in (200, 403, 404):  # 없는 토큰이면 403 이나 404
+        raise RuntimeError(f"토큰 조회 실패: HTTP {status}")
+    return {k: v for k, v in body["data"].items() if k != "id"} if status == 200 else None
+
+
+def revoke_token(token: str) -> None:
+    http("POST", f"{BAO_ADDR}/v1/auth/token/revoke", {"token": token}, token=root_token())
+    if token_state(token):
+        raise RuntimeError("토큰이 폐기되지 않았습니다")
+
+
+def stray_tokens() -> list[dict]:
+    """OpenBao 에는 살아 있는데 비밀 폴더의 어느 파일에도 없는 토큰. 누가 쓰는지 알 수 없는 토큰이다."""
+    root = root_token()
+    known = {s["accessor"] for tok in (root, *(read() for read in TOKEN_READERS.values())) if (s := token_state(tok))}
+    status, body = http("LIST", f"{BAO_ADDR}/v1/auth/token/accessors", token=root)
+    if status != 200:
+        raise RuntimeError(f"토큰 목록 조회 실패: HTTP {status}")
+    found = [http("POST", f"{BAO_ADDR}/v1/auth/token/lookup-accessor", {"accessor": a}, token=root)
+             for a in body["data"]["keys"] if a not in known]
+    return [b["data"] for s, b in found if s == 200]  # 조회하는 사이 만료된 것은 뺀다
+
+
+def prune_tokens() -> int:
+    strays = stray_tokens()
+    for s in strays:
+        http("POST", f"{BAO_ADDR}/v1/auth/token/revoke-accessor", {"accessor": s["accessor"]}, token=root_token())
+        log(f"폐기: {s['display_name']} (발급 {s['issue_time'][:19]}Z)")
+    if stray_tokens():
+        raise RuntimeError("폐기되지 않은 토큰이 남았습니다")
+    return len(strays)
+
+
+def list_tokens() -> None:
+    print("토큰 | 남은 기간 | 만료 | 연장 방법")
+    for name, read in TOKEN_READERS.items():
+        s = token_state(read())
+        print(f"{name} | " + (f"{s['ttl'] / 86400:.1f}일 | {s['expire_time'][:19]}Z | {'앱이 스스로' if s.get('period') else '새로 발급'}"
+                              if s else "만료됐거나 폐기됨 | - | 새로 발급"))
+    for s in stray_tokens():
+        print(f"주인 없음: {s['display_name']} (발급 {s['issue_time'][:19]}Z) → token-prune 으로 폐기")
+
+
+def warn_expiring() -> None:
+    """만료가 가까운 토큰을 알린다. OpenBao 가 꺼져 있거나 아직 준비 전이면 넘어간다."""
+    if not all(f.exists() for f in (INIT_FILE, *TOKEN_FILES.values())) or seal_status().get("sealed") is not False:
+        return
+    for name, read in TOKEN_READERS.items():
+        s = token_state(read())
+        if s is None or s["ttl"] < EXPIRY_WARNING_DAYS * 86400:
+            left = f"{s['ttl'] / 86400:.1f}일 뒤 만료" if s else "만료됐거나 폐기됨"
+            log(f"주의: {name} 토큰 {left}. python scripts/lab.py token-rotate {name}")
+
+
+def reads_documents(base: str) -> bool:
+    """회사마다 고정 문서 하나를 실제로 읽어 본다. 앱이 떠 있어도 토큰이 틀리면 문서는 풀리지 않는다."""
+    first = {}
+    for s in json.loads((RESULTS / "seed-manifest.json").read_text(encoding="utf-8")):
+        first.setdefault(s["tenant_id"], s["record_id"])
+    readers = {tenant: actor for actor, tenant in USERS.items() if actor not in OPERATORS}
+    return all(read_record(readers[tenant], record_id, base)[0] == 200 for tenant, record_id in first.items())
+
+
+def rotate_token(name: str) -> None:
+    """새 토큰으로 바꾸고, 동작을 확인한 다음 옛 토큰을 폐기한다. 확인하지 못하면 원래대로 되돌린다.
+    앱은 한 대씩 다시 띄우므로 그동안 다른 한 대가 요청을 받는다."""
+    old, fresh = TOKEN_READERS[name](), issue_token(name)
+    if name in TOKEN_NEEDS:
+        path, need = TOKEN_NEEDS[name]
+        _, body = http("POST", f"{BAO_ADDR}/v1/sys/capabilities", {"token": fresh["token"], "paths": [path]}, token=root_token())
+        if need not in body.get("data", {}).get(path, []):
+            revoke_token(fresh["token"])
+            raise RuntimeError(f"새 {name} 토큰에 필요한 권한이 없어 바꾸지 않았습니다")
+        save_token(name, fresh)
+    else:
+        before, changed = APP_ENV.read_text(encoding="utf-8"), []
+        save_token(name, fresh)
+        try:
+            for server, base in APPS.items():
+                changed.append(server)
+                recreate_app(server)
+                if not reads_documents(base):
+                    raise RuntimeError(f"{server} 가 새 토큰으로 문서를 읽지 못했습니다")
+                log(f"{server} 새 토큰으로 문서 조회 확인")
+        except (RuntimeError, SystemExit, KeyboardInterrupt, subprocess.CalledProcessError) as e:
+            write_secret(APP_ENV, before)
+            for server in changed:
+                recreate_app(server)
+            revoke_token(fresh["token"])
+            raise RuntimeError(f"교체 중단, 옛 토큰으로 되돌림: {e}") from None
+    if token_state(old):
+        revoke_token(old)
+
+
+def recreate_app(name: str) -> None:
+    """컨테이너를 새로 만든다. 다시 시작하기만 하면 바뀐 환경 변수 파일을 읽지 않는다."""
+    compose("up", "-d", "--no-deps", name, capture=True)
+    wait_app(name, APPS[name])
 
 
 def create_db_accounts(project: tuple[str, ...] = ()) -> None:
@@ -440,7 +542,9 @@ def revoke_access(grant_id: str) -> bool:
 
 
 def kek_version(tenant: str, addr: str = BAO_ADDR) -> int:
-    status, body = http("GET", f"{addr}/v1/transit/keys/{TENANTS[tenant]}", token=admin_token())
+    # 복원한 OpenBao 는 백업 뒤에 바꾼 관리자 토큰을 모른다
+    token = admin_token() if addr == BAO_ADDR else root_token()
+    status, body = http("GET", f"{addr}/v1/transit/keys/{TENANTS[tenant]}", token=token)
     if status != 200:
         raise RuntimeError(f"KEK 조회 실패: HTTP {status}")
     return body["data"]["latest_version"]
@@ -625,6 +729,9 @@ def main() -> None:
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
     rs.add_argument("--keys", help="키만 다른 백업에서 가져올 때 그 폴더 이름 (부분 복구가 될 수 있음)")
     sub.add_parser("restore-down", help="복원 환경 삭제 (원본은 그대로)")
+    sub.add_parser("tokens", help="OpenBao 토큰의 남은 기간과 주인 없는 토큰")
+    sub.add_parser("token-rotate", help="새 토큰으로 바꾸고 옛 토큰을 폐기").add_argument("name", choices=TOKENS)
+    sub.add_parser("token-prune", help="주인 없는 토큰 폐기")
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.step in ("backup", "restore", "restore-down"):
@@ -648,6 +755,16 @@ def main() -> None:
             raise SystemExit(f"[lab] DB가 허가를 거부했습니다: {e.stderr.strip().splitlines()[0]}")
     elif args.step == "revoke":
         log("회수 완료" if revoke_access(args.id) else "회수할 허가가 없습니다 (없거나 이미 회수됨)")
+    elif args.step == "tokens":
+        list_tokens()
+    elif args.step == "token-rotate":
+        try:
+            rotate_token(args.name)
+        except RuntimeError as e:
+            raise SystemExit(f"[lab] {e}")
+        log(f"{args.name} 토큰 교체 완료. 옛 토큰은 폐기")
+    elif args.step == "token-prune":
+        log(f"주인 없는 토큰 {prune_tokens()}개 폐기")
     elif args.step == "keys":
         list_keys()
     elif args.step == "rotate-kek":
@@ -666,6 +783,7 @@ def main() -> None:
         log("차단 해제" if unblock_tenant(args.tenant) else "차단 중이 아님")
     else:
         STEPS[args.step]()
+    warn_expiring()
 
 
 if __name__ == "__main__":

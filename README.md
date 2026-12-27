@@ -44,7 +44,8 @@ C:\dev\crypto-lab
 │     ├─ crypto/AesGcm.java         # ★ AES-256-GCM (JCA), nonce 생성
 │     ├─ crypto/Aad.java            # ★ AAD 바이트열 구성 (길이 접두사)
 │     ├─ kms/Kms.java, KmsRegistry.java  # ★ KMS 인터페이스, DB에 적힌 KMS 고르기
-│     ├─ kms/TransitClient.java     # ★ OpenBao 호출: datakey 발급, unwrap
+│     ├─ kms/TransitClient.java     # ★ OpenBao 호출: datakey 발급, unwrap, 토큰 연장
+│     ├─ kms/TokenRenewer.java      # ★ 앱이 쓰는 토큰의 기간을 12시간마다 스스로 연장
 │     ├─ dek/EncryptedWriter.java   # ★ 키 확인과 저장을 한 트랜잭션으로, 키가 바뀌면 다시 암호화
 │     ├─ record/ReencryptJob.java   # ★ 옛 키 문서를 현재 키로 바꾸는 별도 작업
 │     ├─ dek/DekCache.java          # ★ 푼 데이터 키 캐시 (1시간, 서버마다 따로)
@@ -109,6 +110,15 @@ python scripts/lab.py unseal
 
 ```powershell
 python scripts/lab.py status
+```
+
+OpenBao 토큰의 남은 기간 확인과 교체 (앱 토큰은 앱이 스스로 연장하지만, 30일 넘게 꺼 두면 만료된다):
+
+```powershell
+python scripts/lab.py tokens
+```
+```powershell
+python scripts/lab.py token-rotate app
 ```
 
 종료 (데이터는 볼륨에 남는다):

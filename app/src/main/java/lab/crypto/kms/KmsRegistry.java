@@ -56,6 +56,11 @@ public class KmsRegistry {
         return kms;
     }
 
+    /** 등록한 KMS 전부. {kms_id: KMS} */
+    public Map<String, Kms> all() {
+        return byId;
+    }
+
     private static Kms create(String id, LabProperties.KmsProps kms, LabProperties props) {
         if (!"openbao-transit".equals(kms.type())) {
             throw new IllegalStateException("지원하지 않는 KMS 종류: lab.kms." + id + ".type=" + kms.type());
