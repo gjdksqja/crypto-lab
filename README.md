@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료. 8회차(통합 복구) 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료. 8회차(통합 복구) 완료. 계정 서비스(EAM) 분리 1단계 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -10,7 +10,9 @@
 
 ```text
 pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
-                                 └────────JDBC────────▶  PostgreSQL (PC에는 포트를 열지 않음)
+                                 ├────────JDBC────────▶  PostgreSQL (업무 DB, PC에는 포트를 열지 않음)
+                                 │                            ▲ 계정 사본에 반영
+                                 └── 계정 변경 요청 ──▶  EAM (FastAPI) ──▶ PostgreSQL (계정 DB, 원본)
 ```
 
 | 구성 요소 | 버전 |
@@ -18,6 +20,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 | OpenBao | 2.7.3 (`openbao/openbao:2.7.3`) |
 | PostgreSQL | 17 (`postgres:17-alpine`) |
 | App | Spring Boot 4.2.0, Java 21 (Temurin), Gradle 9 (Docker 안에서 빌드) |
+| EAM | Python 3.12, FastAPI 0.170.7, uvicorn 0.58.0, psycopg 3.3.11 |
 | 테스트 | Python 3.12, pytest 8.4.2 |
 | 실행 환경 | Windows 11 + WSL2 + Docker Desktop 4.101 (엔진 29.10.1) |
 
@@ -25,7 +28,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 
 ```text
 C:\dev\crypto-lab
-├─ compose.yaml                     # 컨테이너 7개 정의 (openbao, postgres, app-a, app-b, relay, relay-door, state-copy)
+├─ compose.yaml                     # 컨테이너 9개 정의 (openbao, postgres, app-a, app-b, relay, relay-door, eam, eam-db, state-copy)
 ├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
@@ -39,6 +42,7 @@ C:\dev\crypto-lab
 ├─ scripts/otp_phone.py             # 휴대폰의 구글 OTP 앱에 등록하는 창 (.venv 의 python 으로 실행)
 ├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
 ├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교, 정리하고 열기 (lab.py backup / restore / restore-open)
+├─ eam/                             # ★ 계정 서비스. eam.py 하나가 전부. 계정 DB의 표와 권한은 infra/eam/schema.sql
 ├─ relay/                           # ★ 중계 서버 (별도 Spring Boot 앱). RelayController.java 하나가 전부
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
@@ -64,6 +68,8 @@ C:\dev\crypto-lab
 │     ├─ auth/OtpCredentials.java   # ★ OTP 저장과 숫자 확인: 틀린 횟수 제한, 쓴 숫자 막기
 │     ├─ auth/OtpEnrollController.java  # OTP 등록과 확인
 │     ├─ auth/RecoveryController.java, Recoveries.java  # ★ 기기 분실 신고, 승인, 계정 다시 열기
+│     ├─ auth/EamClient.java        # ★ 계정을 바꿀 때 EAM에 보내는 요청
+│     ├─ auth/AccountController.java  # 운영자의 계정 정지와 해제
 │     ├─ auth/Accounts.java         # ★ 사용자, 계정 상태와 세대 번호 조회
 │     ├─ auth/Totp.java             # OTP 숫자 계산 (RFC 6238, java-otp)
 │     ├─ setting/SettingService.java  # ★ 회사 설정 한 칸 수정 (낙관적 락, 감사 기록과 한 트랜잭션)
@@ -204,6 +210,7 @@ python scripts/lab.py audit-alerts --hours 24
 - 키 교체: `keys`, `rotate-kek`, `rewrap`, `switch-dek`, `reencrypt` (각각 `--tenant`). 순서는 DESIGN.md 13절. 시험은 `tenant-c`에서 한다. 다른 회사는 먼저 `backup`을 받고, 교체한 뒤에 한 번 더 받는다.
 - DB에 직접 접속: `docker compose exec postgres sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'`
 - 회사 긴급 차단: `python scripts/lab.py block --tenant tenant-b --reason "..."`, 해제는 `unblock --tenant tenant-b`.
+- 계정 변경 요청 기록(EAM): `python scripts/lab.py changes [--actor alice]`, 역할 변경은 `set-role`, 퇴사 처리는 `disable`.
 - 예외 허가: `python scripts/lab.py grant --help`, 목록은 `grants`, 회수는 `revoke --id <grant_id>`.
 - 비밀 파일은 `C:\dev\crypto-lab-secrets\`, 백업은 `C:\dev\crypto-lab-backups\`에 둔다. 둘 다 저장소와 OneDrive 밖이다. 두 폴더는 현재 사용자, SYSTEM, 관리자 그룹만 접근할 수 있다.
 - 백신이 `scripts/lab.py`를 의심스러운 동작으로 보고 격리할 수 있다(2026-12-27, Norton의 `IDP.Generic`). 이전 커밋과 비교해 바뀐 내용을 확인한 뒤 복원하고, 그 파일 하나만 예외로 등록한다.

@@ -15,9 +15,10 @@ FROM jsonb_each({state}::jsonb->'accounts');
 -- 최신 상태에서도 쓸 수 있고 휴대폰까지 그대로인 계정만 ACTIVE 로 연다. 나머지는 모두 막힌 쪽이다
 CREATE TEMP TABLE plan ON COMMIT DROP AS
 SELECT a.actor_id, u.tenant_id, a.status AS before, u.role AS role_before, l.role, l.recovery_id AS source_recovery_id,
-       greatest(a.epoch, coalesce(l.epoch, 0)) + 1 AS epoch, gen_random_uuid() AS recovery_id,
+       greatest(a.epoch, coalesce(l.epoch, 0)) + 1 AS epoch, gen_random_uuid() AS recovery_id, l.credential_id,
        CASE WHEN l.actor_id IS NULL OR 'DISABLED' IN (l.status, a.status) THEN 'DISABLED'
-            WHEN a.status = 'ACTIVE' AND l.status = 'ACTIVE' AND l.credential_id IS NOT DISTINCT FROM o.credential_id THEN 'ACTIVE'
+            WHEN l.status = 'SUSPENDED' THEN 'SUSPENDED'
+            WHEN a.status IN ('ACTIVE', 'SUSPENDED') AND l.status = 'ACTIVE' AND l.credential_id IS NOT DISTINCT FROM o.credential_id THEN 'ACTIVE'
             ELSE 'RECOVERING' END AS after
 FROM account_auth a
 JOIN app_user u ON u.actor_id = a.actor_id
@@ -29,7 +30,8 @@ UPDATE account_auth a SET status = p.after, epoch = p.epoch, changed_at = now() 
 UPDATE app_user u SET role = p.role FROM plan p WHERE u.actor_id = p.actor_id AND p.role IS NOT NULL AND u.role <> p.role;
 
 UPDATE otp_credential o SET status = 'REVOKED' FROM plan p
-WHERE o.actor_id = p.actor_id AND o.status <> 'REVOKED' AND (o.status = 'PENDING' OR p.after <> 'ACTIVE');
+WHERE o.actor_id = p.actor_id AND o.status <> 'REVOKED'
+  AND (o.status = 'PENDING' OR p.after NOT IN ('ACTIVE', 'SUSPENDED') OR o.credential_id IS DISTINCT FROM p.credential_id);
 -- 백업 뒤에 쓴 숫자는 복원본에 쓴 기록이 없다. 지금 구간까지의 숫자는 모두 쓴 것으로 본다
 UPDATE otp_credential SET last_step = greatest(last_step, floor(extract(epoch FROM now()) / 30)::bigint) WHERE status = 'ACTIVE';
 

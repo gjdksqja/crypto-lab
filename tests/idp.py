@@ -148,10 +148,10 @@ def fresh_code(actor: str) -> str:
 
 
 def reset_account(actor: str) -> None:
-    """DB 관리자 계정으로 복구나 비활성화를 없던 일로 하고, OTP 는 다음 로그인 때 새로 등록하게 한다. 세대 번호는 내리지 않는다."""
+    """복구, 정지, 비활성화를 없던 일로 하고, OTP 는 다음 로그인 때 새로 등록하게 한다. 세대 번호는 내리지 않는다."""
     a = lab.quote(actor)
-    lab.psql(f"UPDATE account_recovery SET status = 'CANCELLED' WHERE actor_id = {a} AND status IN ('REPORTED', 'APPROVED');"
-             f"UPDATE account_auth SET status = 'ACTIVE' WHERE actor_id = {a};")
+    lab.psql(f"UPDATE account_recovery SET status = 'CANCELLED' WHERE actor_id = {a} AND status IN ('REPORTED', 'APPROVED');")
+    lab.eam_change("ACTIVATE", actor, "tests")  # 이미 정상이면 거부되고 그대로다
     reset_otp(actor)
     _phones.pop(actor, None)
 

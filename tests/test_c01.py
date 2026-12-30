@@ -200,10 +200,10 @@ def test_c02_report_while_logging_in(evidence):
             time.sleep(delay)
             return direct(server, "POST", path, body)
 
-        # 어느 쪽이 먼저 끝나는지 섞이도록 신고를 조금씩 늦춘다
+        # 신고는 EAM 을 거쳐 더 오래 걸린다. 어느 쪽이 먼저 끝나는지 섞이도록 로그인을 조금씩 늦춘다
         with ThreadPoolExecutor(2) as pool:
-            entered, reported = pool.map(send, [("app-a", "/auth/otp", {"ticket": t_login, "code": code}, 0),
-                                                ("app-b", "/auth/recovery", {"ticket": t_report}, i % 5 * 0.006)])
+            entered, reported = pool.map(send, [("app-a", "/auth/otp", {"ticket": t_login, "code": code}, i % 5 * 0.015),
+                                                ("app-b", "/auth/recovery", {"ticket": t_report}, 0)])
         assert reported.status == 201
         outcomes[answer(entered)] += 1
         if entered.status == 200:
@@ -290,10 +290,12 @@ def test_c05_blocked_first(evidence):
     reset_account(TARGET)
     old, t = login(id_token(TARGET)).cookie, ticket(TARGET)
     r = broken("account_recovery", lambda: report(TARGET, t))
-    warned = any("account NOT blocked" in line for s in lab.APPS for line in server_log(s))
-    evidence.step("막는 것 자체를 저장할 수 없음", http=r.status, reason=r.reason, state=state(TARGET), error_log=warned)
-    assert answer(r) == (503, "BLOCK_NOT_SAVED") and state(TARGET).startswith("ACTIVE") and warned
-    recovery = report(TARGET, t).body["recovery_id"]  # 다시 신고하면 된다
+    warned = any("account blocked but report not saved" in line for s in lab.APPS for line in server_log(s))
+    old_after = on_both("/api/settings", old)
+    evidence.step("신고를 저장할 수 없음", http=r.status, reason=r.reason, state=state(TARGET), old_session=old_after, error_log=warned)
+    # 막는 것은 EAM 이 먼저 확정한다. 신고를 저장하지 못해도 계정은 막혀 있고, 다시 신고하면 이어진다 (DESIGN.md 23.4절)
+    assert answer(r) == (503, "RECOVERY_NOT_SAVED") and state(TARGET).startswith("RECOVERING") and old_after == [REVOKED] * 2 and warned
+    recovery = report(TARGET).body["recovery_id"]
 
     boss = login(id_token(APPROVER)).cookie
     r = broken("audit_event", lambda: approve(recovery, boss))

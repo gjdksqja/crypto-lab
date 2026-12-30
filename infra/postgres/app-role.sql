@@ -18,7 +18,7 @@ GRANT SELECT, INSERT, DELETE ON used_login_token TO lab_app;
 GRANT SELECT, INSERT, DELETE ON login_ticket TO lab_app;
 GRANT SELECT, UPDATE (used_at) ON otp_enroll_code TO lab_app;  -- 등록 번호는 앱이 만들 수 없다
 GRANT SELECT, INSERT, UPDATE (status, last_step, failed_count, locked_until, confirmed_at) ON otp_credential TO lab_app;
-GRANT SELECT, UPDATE (status, epoch, changed_at) ON account_auth TO lab_app;
+GRANT SELECT ON account_auth TO lab_app;  -- 원본은 EAM 에 있다. 바꿀 일이 있으면 EAM 에 요청한다
 GRANT SELECT, INSERT, UPDATE (status, approved_by, approved_at, approve_reason, completed_at) ON account_recovery TO lab_app;
 GRANT INSERT ON notice TO lab_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON spring_session, spring_session_attributes TO lab_app;
@@ -45,12 +45,18 @@ GRANT CONNECT ON DATABASE cryptolab TO lab_audit;
 GRANT USAGE ON SCHEMA public TO lab_audit;
 GRANT SELECT ON audit_event TO lab_audit;
 
--- 계정 상태 사본 전용 계정 lab_state (DESIGN.md 22.3절). 필요한 칸만 읽는다. API 키 해시, 비밀 값, 문서는 볼 수 없다.
+-- EAM 서비스 전용 계정 lab_eam (DESIGN.md 23절). 계정 정보의 사본만 고친다. 문서, 키, OTP 는 볼 수도 없고 어느 행도 지울 수 없다.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_eam;
+GRANT CONNECT ON DATABASE cryptolab TO lab_eam;
+GRANT USAGE ON SCHEMA public TO lab_eam;
+GRANT SELECT, INSERT, UPDATE ON account_auth TO lab_eam;
+GRANT SELECT (actor_id, role), UPDATE (role) ON app_user TO lab_eam;
+GRANT SELECT, INSERT, UPDATE (revoked_at) ON access_grant TO lab_eam;
+
+-- 계정 상태 사본 전용 계정 lab_state (DESIGN.md 22.3절). 필요한 칸만 읽는다. 비밀 값과 문서는 볼 수 없다. 계정 상태와 역할은 EAM DB 에서 읽는다
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_state;
 GRANT CONNECT ON DATABASE cryptolab TO lab_state;
 GRANT USAGE ON SCHEMA public TO lab_state;
-GRANT SELECT (actor_id, status, epoch) ON account_auth TO lab_state;
-GRANT SELECT (actor_id, role) ON app_user TO lab_state;
 GRANT SELECT (actor_id, status, credential_id) ON otp_credential TO lab_state;
 GRANT SELECT (actor_id, recovery_id, reported_at) ON account_recovery TO lab_state;
 GRANT SELECT (tenant_id, blocked_at, blocked_reason) ON tenant TO lab_state;

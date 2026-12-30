@@ -38,6 +38,7 @@ DENIED = {
     "잠긴 OTP 비밀 값 수정": "UPDATE otp_credential SET wrapped_secret = wrapped_secret WHERE false",
     "OTP 등록의 주인 변경": "UPDATE otp_credential SET actor_id = actor_id WHERE false",
     "OTP 등록 삭제": "DELETE FROM otp_credential WHERE false",
+    "계정 상태 변경": "UPDATE account_auth SET status = status, epoch = epoch WHERE false",
     "계정 상태 행 추가": "INSERT INTO account_auth (actor_id) VALUES ('x')",
     "계정 상태 행 삭제": "DELETE FROM account_auth WHERE false",
     "분실 신고의 대상 변경": "UPDATE account_recovery SET actor_id = actor_id WHERE false",
@@ -60,13 +61,13 @@ ALLOWED = {
 }
 
 
-def sqlstates(user: str, statements: dict[str, str]) -> dict[str, str]:
+def sqlstates(user: str, statements: dict[str, str], service: str = "postgres") -> dict[str, str]:
     """문장마다 별도 트랜잭션에서 실행하고 되돌린 뒤 SQLSTATE 를 돌려준다. 00000 = 성공."""
     script = []
     for i, sql in enumerate(statements.values()):
         script += ["BEGIN;", f"{sql} \\g /dev/null", f"\\echo @@{i} :SQLSTATE", "ROLLBACK;"]
-    db = lab.read_env(lab.PG_ENV)["POSTGRES_DB"]
-    out = lab.compose("exec", "-T", "postgres", "psql", "-U", user, "-d", db, "-q", "-t", "-A",
+    db = lab.read_env(lab.EAM_DB_ENV if service == "eam-db" else lab.PG_ENV)["POSTGRES_DB"]
+    out = lab.compose("exec", "-T", service, "psql", "-U", user, "-d", db, "-q", "-t", "-A",
                       stdin="\n".join(script) + "\n", capture=True).stdout
     found = dict(line[2:].split(" ", 1) for line in out.splitlines() if line.startswith("@@"))
     return {name: found[str(i)] for i, name in enumerate(statements)}

@@ -1,0 +1,37 @@
+{
+  "scenario_id": "E02-lost",
+  "title": "정지된 사람이 휴대폰까지 잃어버렸으면 분실 절차로 넘어가고, 정지 해제로는 열리지 않는다",
+  "started_at": "2026-12-30T17:04:39.340546+00:00",
+  "steps": [
+    {
+      "step": "정지 → 분실 신고 → 해제 시도",
+      "results": {
+        "정지된 뒤 분실 신고": [
+          201,
+          null
+        ],
+        "정지 해제로 열기": [
+          409,
+          "ACCOUNT_NOT_CHANGEABLE"
+        ],
+        "옛 세션": [
+          [
+            401,
+            "SESSION_REVOKED"
+          ],
+          [
+            401,
+            "SESSION_REVOKED"
+          ]
+        ]
+      },
+      "state": "RECOVERING|REPORTED",
+      "kinds": [
+        "SUSPEND",
+        "REPORT_LOST",
+        "RELEASE"
+      ]
+    }
+  ],
+  "finished_at": "2026-12-30T17:04:42.635276+00:00"
+}

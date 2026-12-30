@@ -95,6 +95,12 @@ public class AuditEvent {
         return this;
     }
 
+    /** 계정 정지와 해제. applied 가 false 면 원본만 바뀌고 사본에는 아직 쓰지 못했다. */
+    public AuditEvent account(boolean applied) {
+        fields.put("applied", applied);
+        return this;
+    }
+
     public AuditEvent dek(DekHandle dek) {
         fields.put("kms_id", dek.kmsId());
         fields.put("key_id", dek.kekName());

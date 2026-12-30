@@ -34,7 +34,8 @@ def docs():
         assert status == 201
         ids[k] = body["record_id"]
     yield nos, ids
-    lab.psql(f"UPDATE access_grant SET revoked_at = now() WHERE reason = 'GRANT-01 {RUN_ID}' AND revoked_at IS NULL;")
+    for grant in lab.psql(f"SELECT grant_id FROM access_grant WHERE reason = 'GRANT-01 {RUN_ID}' AND revoked_at IS NULL;", service="eam-db").splitlines():
+        assert lab.revoke_access(grant)
 
 
 @pytest.mark.scenario("GRANT-01", "예외 허가가 있을 때만 다른 회사 자료 조회")

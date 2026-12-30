@@ -32,10 +32,11 @@ RESTORE = ("-p", "crypto-lab-restore", "-f", "compose.yaml", "-f", "compose.rest
 RESTORE_BAO = "http://127.0.0.1:8300"
 RESTORE_APP = "http://127.0.0.1:8181"
 
-DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
+DB_FILE, KEY_FILE, EAM_FILE = "db.dump.cms", "openbao.snap.cms", "eam.dump.cms"  # EAM 은 계정 서비스를 나눈 뒤의 백업에만 있다
 # 비교하는 표 (DESIGN.md 22.5절). 세션, 대기표, 쓴 본인확인 결과는 복원하면 버리므로 뺀다. audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
 TABLES = ("tenant", "app_user", "dek", "record", "access_grant", "tenant_setting",
           "account_auth", "account_recovery", "otp_credential", "otp_enroll_code", "notice")
+EAM_TABLES = ("account", "access_grant", "change_log")
 IGNORED = {"otp_credential": ("last_step", "failed_count", "locked_until")}  # 로그인할 때마다 바뀌는 칸
 AUDIT_COUNT = "SELECT count(*) FROM audit_event;"
 
@@ -83,14 +84,14 @@ def bao_bytes(method: str, url: str, token: str, data: bytes | None = None) -> b
         return resp.read()
 
 
-def db_state(project: tuple[str, ...] = (), tables: Iterable[str] = TABLES) -> dict[str, str]:
+def db_state(project: tuple[str, ...] = (), tables: Iterable[str] = TABLES, service: str = "postgres") -> dict[str, str]:
     """표마다 '행 수:내용 해시'. 내용 자체는 남기지 않는다."""
     def row(table: str) -> str:
         return f"(to_jsonb(x) - ARRAY{list(IGNORED[table])})::text" if table in IGNORED else "x::text"
 
     sql = " UNION ALL ".join(f"SELECT '{t}', count(*) || ':' || md5(coalesce(string_agg({row(t)}, E'\\n' ORDER BY {row(t)}), '')) "
                              f"FROM {t} x" for t in tables)
-    return dict(line.split("|", 1) for line in lab.psql(sql + ";", project).splitlines())
+    return dict(line.split("|", 1) for line in lab.psql(sql + ";", project, service=service).splitlines())
 
 
 def kek_versions(addr: str = lab.BAO_ADDR) -> dict[str, int]:
@@ -103,22 +104,29 @@ def backup(root: Path = BACKUPS) -> Path:
     if not root.exists():
         lab.private_folder(root) if root == BACKUPS else root.mkdir(parents=True)
     env = lab.read_env(lab.PG_ENV)
-    before, audit_events = (db_state(), kek_versions()), int(lab.psql(AUDIT_COUNT))
+    eam_env = lab.read_env(lab.EAM_DB_ENV)
+
+    def state() -> tuple:
+        return db_state(), kek_versions(), db_state(tables=EAM_TABLES, service="eam-db")
+
+    before, audit_events = state(), int(lab.psql(AUDIT_COUNT))
     dump = compose_bytes("postgres", "pg_dump", "-Fc", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"])
+    accounts = compose_bytes("eam-db", "pg_dump", "-Fc", "-U", eam_env["POSTGRES_USER"], "-d", eam_env["POSTGRES_DB"])
     # 키는 DB 다음에 받는다. 덤프에 든 데이터 키를 풀 KEK 버전이 스냅샷에 반드시 있게 하기 위해서다
     snapshot = bao_bytes("GET", f"{lab.BAO_ADDR}/v1/sys/storage/raft/snapshot", lab.backup_token())
-    if (db_state(), kek_versions()) != before:
+    if state() != before:
         raise RuntimeError("백업하는 동안 데이터나 키가 바뀌었습니다. 다시 실행하세요")
-    files = {DB_FILE: encrypt(dump), KEY_FILE: encrypt(snapshot)}
+    files = {DB_FILE: encrypt(dump), KEY_FILE: encrypt(snapshot), EAM_FILE: encrypt(accounts)}
     needed = lab.psql("SELECT kek_name, max(kek_version) FROM dek GROUP BY kek_name UNION ALL "
                       # 잠긴 값은 vault:v<버전>:... 형식이다
                       "SELECT kek_name, max(ltrim(split_part(wrapped_secret, ':', 2), 'v')::int) FROM otp_credential "
                       "WHERE status <> 'REVOKED' GROUP BY kek_name ORDER BY 1;").splitlines()
     manifest = {
-        "format": 1,
+        "format": 2,  # 1: 계정 서비스를 나누기 전 (EAM_FILE 없음)
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "versions": {"openbao": lab.seal_status()["version"], "postgres": lab.psql("SHOW server_version;")},
         "tables": before[0],
+        "eam_tables": before[2],
         "audit_events": audit_events,  # 백업하는 동안에도 늘 수 있으므로 최소 건수
         "needed_kek_versions": {k: int(v) for k, v in (r.split("|") for r in needed)},
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
@@ -136,9 +144,9 @@ def backup(root: Path = BACKUPS) -> Path:
 def check_files(source: Path) -> dict:
     """복원을 시작하기 전에 파일이 목록과 같은지 확인한다."""
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-    if manifest["format"] != 1:
+    if manifest["format"] not in (1, 2) or not {DB_FILE, KEY_FILE} <= manifest["files"].keys():
         raise RuntimeError(f"모르는 백업 형식: {manifest['format']}")
-    for name in (DB_FILE, KEY_FILE):
+    for name in manifest["files"]:
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != manifest["files"][name]:
             raise RuntimeError(f"백업 파일이 목록과 다릅니다: {name}")
     return manifest
@@ -178,6 +186,7 @@ def restore(source: Path, keys: Path | None = None) -> dict:
              # 앱을 켜기 전에 막는다. 백업에는 원본의 "열림" 상태가 들어 있다
              + "\nUPDATE service_state SET hold = true, reason = '복원 뒤 확인 중', verified = NULL, opened_at = NULL, "
              + f"backup_at = {lab.quote(manifest['created_at'])};", RESTORE)
+    restore_accounts(source, manifest)
     audit_events = int(lab.psql(AUDIT_COUNT, RESTORE))
     if audit_events < manifest.get("audit_events", 0):  # 감사 표가 생기기 전의 백업에는 이 값이 없다
         raise RuntimeError(f"감사 기록이 모자랍니다: {audit_events}건 / {manifest['audit_events']}건 이상")
@@ -186,6 +195,18 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     lab.wait_app("복원한 앱", RESTORE_APP)
     return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1), "audit_events": audit_events,
             "tokens": tokens}
+
+
+def restore_accounts(source: Path, manifest: dict) -> None:
+    """계정 DB 를 복원한다. EAM 서비스는 아직 켜지 않는다. 켜면 옛 계정 상태를 업무 DB 에 쓸 수 있기 때문이다."""
+    env = lab.read_env(lab.EAM_DB_ENV)
+    if EAM_FILE not in manifest["files"]:
+        return lab.eam_database(RESTORE)  # 예전 백업. 열 때 업무 DB 의 사본으로 채운다
+    dump = decrypt((source / EAM_FILE).read_bytes())
+    lab.eam_database(RESTORE, lambda: compose_bytes("eam-db", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
+                                                    "-d", env["POSTGRES_DB"], data=dump, project=RESTORE))
+    if db_state(RESTORE, EAM_TABLES, "eam-db") != manifest["eam_tables"]:
+        raise RuntimeError("복원한 계정 DB 가 백업 목록과 다릅니다")
 
 
 @contextmanager
@@ -357,7 +378,7 @@ def load_state(path: Path, failed_at: datetime, backup_at: datetime) -> dict:
         assert state["format"] == 1 and as_of.tzinfo and state["accounts"]
         assert all(isinstance(reason, str) for reason in state["blocked"].values())
         for a in state["accounts"].values():
-            assert a["status"] in ("ACTIVE", "RECOVERING", "DISABLED") and a["role"] in ("MEMBER", "OPERATOR")
+            assert a["status"] in ("ACTIVE", "SUSPENDED", "RECOVERING", "DISABLED") and a["role"] in ("MEMBER", "OPERATOR")
             assert type(a["epoch"]) is int and a["epoch"] > 0
             for name in ("credential_id", "recovery_id"):
                 assert a[name] is None or uuid.UUID(a[name])
@@ -385,7 +406,11 @@ def open_restored(failed_at: datetime | None = None, state_file: Path | None = N
     # 설명 줄에 적힌 이름까지 바꾸지 않도록 첫 BEGIN 뒤만 바꾼다
     head, body = sql.split("BEGIN;", 1)
     body = body.replace("{grants}", grants).replace("{state}", lab.quote(json.dumps(state)))
-    return json.loads(lab.psql(f"SET client_min_messages = warning;\n{head}BEGIN;{body}", RESTORE)) | {"state_as_of": state["as_of"]}
+    opened = json.loads(lab.psql(f"SET client_min_messages = warning;\n{head}BEGIN;{body}", RESTORE))
+    # 정리한 결과를 복원한 계정 DB 에도 넣고 EAM 을 켠다. 이때부터 정지, 분실 신고, 재등록이 된다
+    lab.seed_eam(RESTORE)
+    lab.compose("up", "-d", "--no-build", "--no-deps", "--wait", "eam", project=RESTORE, capture=True)
+    return opened | {"state_as_of": state["as_of"]}
 
 
 def restore_down() -> None:

@@ -1,0 +1,51 @@
+{
+  "scenario_id": "E04",
+  "title": "EAM 이 멈춰도 로그인과 업무는 계속되고, 계정 변경만 실패한다",
+  "started_at": "2026-12-30T17:04:51.188305+00:00",
+  "steps": [
+    {
+      "step": "EAM 이 멈춘 동안",
+      "results": {
+        "업무": [
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ],
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ]
+        ],
+        "새 로그인": [
+          200,
+          null
+        ],
+        "정지": [
+          503,
+          "EAM_UNAVAILABLE"
+        ],
+        "분실 신고": [
+          503,
+          "EAM_UNAVAILABLE"
+        ]
+      },
+      "account_unchanged": true
+    },
+    {
+      "step": "돌아온 뒤 다시 정지",
+      "http": 200,
+      "applied": true,
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    }
+  ],
+  "finished_at": "2026-12-30T17:05:01.120589+00:00"
+}

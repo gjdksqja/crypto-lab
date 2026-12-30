@@ -174,10 +174,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS otp_one_pending ON otp_credential (actor_id) W
 -- 계정의 인증 상태 (DESIGN.md 21절). 앱이 회사, 역할, API 키를 고칠 수 없게 app_user 와 나눴다. 행이 없는 사용자는 로그인할 수 없다
 CREATE TABLE IF NOT EXISTS account_auth (
     actor_id    TEXT PRIMARY KEY REFERENCES app_user (actor_id),
-    status      TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RECOVERING', 'DISABLED')),
+    status      TEXT NOT NULL DEFAULT 'ACTIVE',
     epoch       INT NOT NULL DEFAULT 1,       -- 세대 번호. 오르면 그 전의 세션, 대기표, 예외 허가를 쓸 수 없다
     changed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE account_auth DROP CONSTRAINT IF EXISTS account_auth_status_check;
+ALTER TABLE account_auth ADD CONSTRAINT account_auth_status_check CHECK (status IN ('ACTIVE', 'SUSPENDED', 'RECOVERING', 'DISABLED'));
+-- 여기부터의 계정 정보(account_auth, app_user.role, access_grant)는 EAM 이 가진 원본의 사본이다. EAM 서비스만 고친다 (DESIGN.md 23절)
 INSERT INTO account_auth (actor_id) SELECT actor_id FROM app_user ON CONFLICT DO NOTHING;
 
 -- 만들어진 때의 세대 번호. 이 칸이 생기기 전의 대기표(0)는 쓸 수 없고, 허가는 첫 세대의 것으로 본다

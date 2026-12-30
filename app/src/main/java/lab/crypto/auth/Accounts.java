@@ -47,10 +47,13 @@ public class Accounts {
 
     /**
      * 트랜잭션 안에서 부른다. 처음 확인한 뒤로 상태와 세대 번호가 그대로인지 다시 보고, 끝날 때까지 바뀌지 않게 잠근다.
-     * 동시에 들어온 분실 신고는 이 트랜잭션이 끝난 뒤에 처리되고, 신고가 먼저 확정됐으면 여기서 거부된다.
+     * 동시에 들어온 신고나 정지는 이 트랜잭션이 끝난 뒤에 사본에 쓰이고, 먼저 쓰였으면 여기서 거부된다.
+     * 앱은 사본을 고칠 권한이 없어 행을 잠글 수 없으므로, EAM 과 약속한 이름의 잠금을 쓴다 (eam.py 의 apply).
      */
     void lockUnchanged(Actor actor) {
-        Actor now = jdbc.sql(SELECT + "u.actor_id = :a FOR SHARE OF a")
+        jdbc.sql("SELECT 1 FROM (SELECT pg_advisory_xact_lock_shared(hashtextextended('account:' || :a, 0))) locked")
+                .param("a", actor.actorId()).query(Integer.class).single();
+        Actor now = jdbc.sql(SELECT + "u.actor_id = :a")
                 .param("a", actor.actorId())
                 .query(Actor.class)
                 .single();

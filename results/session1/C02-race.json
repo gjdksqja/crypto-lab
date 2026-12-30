@@ -1,23 +1,22 @@
 {
   "scenario_id": "C02-race",
   "title": "신고와 로그인을 동시에 해도 쓸 수 있는 세션이 남지 않는다",
-  "started_at": "2026-12-30T16:08:39.405605+00:00",
+  "started_at": "2026-12-30T16:52:13.210368+00:00",
   "steps": [
     {
       "step": "로그인(A)과 신고(B) 동시",
       "rounds": 20,
       "logins": {
-        "(403, 'ACCOUNT_RECOVERING')": 4,
-        "(200, None)": 14,
-        "(401, 'LOGIN_TICKET_INVALID')": 2
+        "(200, None)": 5,
+        "(401, 'LOGIN_TICKET_INVALID')": 15
       },
       "session_during_recovery": {
-        "(401, 'SESSION_REVOKED')": 28
+        "(401, 'SESSION_REVOKED')": 10
       },
       "session_after_reopen": {
-        "(401, 'SESSION_REVOKED')": 28
+        "(401, 'SESSION_REVOKED')": 10
       }
     }
   ],
-  "finished_at": "2026-12-30T16:09:28.275853+00:00"
+  "finished_at": "2026-12-30T16:52:51.767592+00:00"
 }

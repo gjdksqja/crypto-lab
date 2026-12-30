@@ -63,14 +63,14 @@ class RecoveryController {
     record ApproveRequest(String reason) {
     }
 
-    /** 막는 것을 먼저 따로 확정한다. 그 뒤에 알림이나 감사 기록을 저장하지 못해도 차단은 남는다. */
+    /** 막는 것을 먼저 EAM 에서 확정한다. 그 뒤에 신고, 알림, 감사 기록을 저장하지 못해도 차단은 남는다. */
     @PostMapping(CallerFilter.RECOVERY)
     @ResponseStatus(HttpStatus.CREATED)
     Reported report(@RequestHeader(CallerFilter.TENANT) String routeTenant, @RequestBody ReportRequest body) {
         AuditEvent ev = audit.begin("recovery.report", null);
         try {
             Actor actor = tickets.owner(body.ticket(), routeTenant, ev);
-            UUID id = block(actor);
+            UUID id = blockAndSave(actor);
             ev.recovery(id, actor.actorId());
             try {
                 tx.executeWithoutResult(status -> {
@@ -94,12 +94,20 @@ class RecoveryController {
         }
     }
 
-    private UUID block(Actor actor) {
+    private UUID blockAndSave(Actor actor) {
         try {
-            return tx.execute(status -> recoveries.block(actor));
+            recoveries.block(actor);
+        } catch (LabException e) {
+            if (e.status().is5xxServerError()) {
+                log.error("account NOT blocked: actor={} cause={}", actor.actorId(), e.reasonCode());
+            }
+            throw e;
+        }
+        try {
+            return tx.execute(status -> recoveries.save(actor));
         } catch (DataAccessException | TransactionException e) {
-            log.error("account NOT blocked: actor={} cause={}", actor.actorId(), e.getClass().getSimpleName());
-            throw new LabException(HttpStatus.SERVICE_UNAVAILABLE, ReasonCode.BLOCK_NOT_SAVED);
+            log.error("account blocked but report not saved: actor={} cause={}", actor.actorId(), e.getClass().getSimpleName());
+            throw new LabException(HttpStatus.SERVICE_UNAVAILABLE, ReasonCode.RECOVERY_NOT_SAVED);
         }
     }
 

@@ -1,0 +1,42 @@
+{
+  "scenario_id": "E03",
+  "title": "사본에 쓰지 못하면 반영 안 됨으로 답하고, 쓸 수 있게 되면 저절로 반영한다",
+  "started_at": "2026-12-30T17:04:44.118936+00:00",
+  "steps": [
+    {
+      "step": "사본에 쓸 수 없는 동안 정지",
+      "http": 200,
+      "applied": false,
+      "origin": "SUSPENDED",
+      "copy": "ACTIVE",
+      "old_session": [
+        [
+          404,
+          "RECORD_NOT_FOUND"
+        ],
+        [
+          404,
+          "RECORD_NOT_FOUND"
+        ]
+      ],
+      "applied_in_audit": [
+        false
+      ]
+    },
+    {
+      "step": "쓸 수 있게 된 뒤",
+      "seconds": 1.9,
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    }
+  ],
+  "finished_at": "2026-12-30T17:04:49.720569+00:00"
+}

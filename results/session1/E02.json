@@ -1,0 +1,168 @@
+{
+  "scenario_id": "E02",
+  "title": "운영자가 정지하면 다음 요청부터 막히고, 다른 운영자만 풀 수 있다",
+  "started_at": "2026-12-30T17:04:28.139504+00:00",
+  "steps": [
+    {
+      "step": "거부할 요청",
+      "results": {
+        "일반 사용자": [
+          403,
+          "FORBIDDEN_ROLE"
+        ],
+        "자기 자신": [
+          403,
+          "SELF_NOT_ALLOWED"
+        ],
+        "다른 회사 사람": [
+          404,
+          "ACCOUNT_NOT_FOUND"
+        ],
+        "없는 사람": [
+          404,
+          "ACCOUNT_NOT_FOUND"
+        ],
+        "사유 없음": [
+          400,
+          "BAD_REQUEST"
+        ],
+        "정지하지 않은 계정 해제": [
+          409,
+          "ACCOUNT_NOT_CHANGEABLE"
+        ],
+        "운영자의 API 키": [
+          403,
+          "FORBIDDEN_ROLE"
+        ]
+      },
+      "still": {
+        "세션 A, B": [
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ],
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ]
+        ],
+        "예외 허가": [
+          200,
+          null
+        ],
+        "API 키": [
+          404,
+          "RECORD_NOT_FOUND"
+        ]
+      }
+    },
+    {
+      "step": "정지 직후",
+      "applied": {
+        "applied": true
+      },
+      "results": {
+        "세션 A, B": [
+          [
+            401,
+            "SESSION_REVOKED"
+          ],
+          [
+            401,
+            "SESSION_REVOKED"
+          ]
+        ],
+        "예외 허가": [
+          401,
+          "SESSION_REVOKED"
+        ],
+        "API 키": [
+          403,
+          "ACCOUNT_SUSPENDED"
+        ],
+        "받아 둔 대기표": [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ],
+        "새 로그인": [
+          403,
+          "ACCOUNT_SUSPENDED"
+        ]
+      },
+      "origin": "SUSPENDED|23",
+      "copy": "SUSPENDED|23"
+    },
+    {
+      "step": "다른 운영자가 해제",
+      "http": 200,
+      "results": {
+        "옛 세션": [
+          [
+            401,
+            "SESSION_REVOKED"
+          ],
+          [
+            401,
+            "SESSION_REVOKED"
+          ]
+        ],
+        "새 세션": [
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ],
+          [
+            404,
+            "RECORD_NOT_FOUND"
+          ]
+        ],
+        "옛 예외 허가": [
+          403,
+          "FORBIDDEN_TENANT"
+        ]
+      }
+    },
+    {
+      "step": "앱의 감사 기록과 EAM 의 기록이 같은 요청 번호로 이어짐",
+      "chain": [
+        [
+          "account.suspend",
+          "oscar",
+          "alice",
+          "SUSPEND",
+          "oscar",
+          "alice",
+          "ACTIVE",
+          "SUSPENDED",
+          "E 시험: 도용 확인"
+        ],
+        [
+          "account.release",
+          "olga",
+          "alice",
+          "RELEASE",
+          "olga",
+          "alice",
+          "SUSPENDED",
+          "ACTIVE",
+          "E 시험: 도용 확인"
+        ]
+      ],
+      "denied_in_eam": [
+        "SELF_NOT_ALLOWED",
+        "ACCOUNT_NOT_FOUND"
+      ]
+    },
+    {
+      "step": "비밀 값 검색",
+      "searched": 15,
+      "found": {
+        "EAM 기록": 0,
+        "EAM 로그": 0,
+        "증거": 0
+      },
+      "log_has_request": true
+    }
+  ],
+  "finished_at": "2026-12-30T17:04:37.871402+00:00"
+}

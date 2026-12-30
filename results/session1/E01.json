@@ -1,0 +1,127 @@
+{
+  "scenario_id": "E01",
+  "title": "앱은 사본을 고칠 수 없고, 변경 요청은 거부된 것까지 EAM 에 남는다",
+  "started_at": "2026-12-30T17:04:16.122878+00:00",
+  "steps": [
+    {
+      "step": "DB 권한 (42501 = 거부)",
+      "app_on_copy": {
+        "계정 상태": "42501",
+        "세대 번호": "42501",
+        "역할": "42501",
+        "예외 허가": "42501",
+        "허가 추가": "42501"
+      },
+      "eam_on_business_db": {
+        "문서 조회": "42501",
+        "데이터 키 조회": "42501",
+        "OTP 조회": "42501",
+        "API 키 해시 조회": "42501",
+        "계정 상태 삭제": "42501"
+      },
+      "eam_on_own_log": {
+        "요청 기록 수정": "42501",
+        "요청 기록 삭제": "42501",
+        "계정 삭제": "42501"
+      }
+    },
+    {
+      "step": "EAM 이 거부한 요청",
+      "results": {
+        "일반 사용자가 정지 요청": [
+          200,
+          "DENY",
+          "NOT_OPERATOR"
+        ],
+        "앱의 키로 역할 변경": [
+          200,
+          "DENY",
+          "KIND_NOT_ALLOWED"
+        ],
+        "앱의 키로 허가 발급": [
+          200,
+          "DENY",
+          "KIND_NOT_ALLOWED"
+        ],
+        "옛 세대 번호로 분실 신고": [
+          200,
+          "DENY",
+          "STALE_STATE"
+        ],
+        "남의 분실 신고": [
+          200,
+          "DENY",
+          "NOT_OWNER"
+        ]
+      },
+      "logged": [
+        [
+          "amy",
+          "DENY",
+          "NOT_OPERATOR"
+        ],
+        [
+          "alice",
+          "DENY",
+          "KIND_NOT_ALLOWED"
+        ],
+        [
+          "manager",
+          "DENY",
+          "KIND_NOT_ALLOWED"
+        ],
+        [
+          "alice",
+          "DENY",
+          "STALE_STATE"
+        ],
+        [
+          "amy",
+          "DENY",
+          "NOT_OWNER"
+        ]
+      ]
+    },
+    {
+      "step": "EAM 에 닿을 수 있는가",
+      "http_without_app_key": {
+        "키 없음": 401,
+        "틀린 키": 401,
+        "중계 서버의 키": 401
+      },
+      "connected": {
+        "중계 서버 -> EAM": false,
+        "중계 서버 -> 계정 DB": false,
+        "앱 -> 계정 DB": false,
+        "업무 DB -> 계정 DB": false
+      },
+      "app_to_eam": true
+    },
+    {
+      "step": "같은 번호로 두 번, 다른 계정에 같은 번호",
+      "first_two": [
+        [
+          "ALLOW",
+          true
+        ],
+        [
+          "ALLOW",
+          true
+        ]
+      ],
+      "other": "KEY_REUSED",
+      "logged": [
+        [
+          "alice",
+          "ALLOW"
+        ],
+        [
+          "amy",
+          "DENY"
+        ]
+      ],
+      "epoch_up": 1
+    }
+  ],
+  "finished_at": "2026-12-30T17:04:26.630656+00:00"
+}

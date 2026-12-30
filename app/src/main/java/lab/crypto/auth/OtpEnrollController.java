@@ -1,6 +1,8 @@
 package lab.crypto.auth;
 
 import java.util.Arrays;
+import java.util.Optional;
+import java.util.UUID;
 
 import lab.crypto.audit.AuditEvent;
 import lab.crypto.audit.AuditLog;
@@ -99,10 +101,13 @@ class OtpEnrollController {
             Actor actor = tickets.owner(body.ticket(), routeTenant, ev);
             Match match = otp.check(actor, Status.PENDING, body.code(), ev);
             try {
-                commit(ev, () -> {
-                    recoveries.reopen(actor, ev); // 복구 중이던 계정이면 새 휴대폰과 함께 다시 연다
+                tx.executeWithoutResult(status -> {
+                    Optional<UUID> recovery = recoveries.complete(actor, ev);
                     otp.confirm(match);
+                    ev.saveAllowed();
+                    recovery.ifPresent(id -> recoveries.reopen(actor, id)); // 복구 중이던 계정이면 마지막에 연다
                 });
+                ev.committed();
             } catch (RuntimeException e) {
                 if (!(e instanceof LabException denied && denied.status().is4xxClientError())) {
                     otp.forgive(match);

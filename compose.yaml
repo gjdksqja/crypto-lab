@@ -46,7 +46,7 @@ services:
       secrets:
         - build_extra_ca           # 빌드 단계에서만 쓰는 추가 루트 인증서 (비어 있을 수 있음)
     image: crypto-lab-app:local
-    networks: [db-net, kms-net, relay-net]  # DB와 키 서버 양쪽에 닿는 것은 앱뿐이다
+    networks: [db-net, kms-net, relay-net, eam-net]  # DB와 키 서버 양쪽에 닿는 것은 앱뿐이다
     mem_limit: 768m
     memswap_limit: 768m
     ports:
@@ -56,10 +56,12 @@ services:
       - path: ../crypto-lab-secrets/app.env # python scripts/lab.py setup-kms 가 생성 (앱 토큰)
         required: false
       - ../crypto-lab-secrets/login.env    # 중계 서버 키의 해시와 본인확인 기관의 공개 키. 비밀 아님
+      - ../crypto-lab-secrets/eam-app.env  # EAM 에 변경을 요청할 때 쓰는 비밀 키
     environment: &app-env
       LAB_INSTANCE_ID: app-a
       LAB_OPENBAO_ADDR: http://openbao:8200
       LAB_DB_URL: jdbc:postgresql://postgres:5432/cryptolab
+      LAB_EAM_ADDR: http://eam:8080
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,12 +77,52 @@ services:
       <<: *app-env
       LAB_INSTANCE_ID: app-b
 
+  # 계정 서비스 (DESIGN.md 23절): 계정의 원본과 변경 요청 기록. 앱은 업무 DB 의 사본만 읽고, 바꿀 때만 여기에 요청한다
+  eam-db:
+    image: postgres:17-alpine
+    networks: [eam-db-net]
+    mem_limit: 256m
+    memswap_limit: 256m
+    env_file:
+      - ../crypto-lab-secrets/eam-db.env
+    volumes:
+      - eam-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  eam:
+    build:
+      context: ./eam
+      secrets:
+        - build_extra_ca
+    image: crypto-lab-eam:local
+    networks: [eam-db-net, db-net, eam-net, eam-port-net]
+    mem_limit: 128m
+    memswap_limit: 128m
+    ports:
+      - "127.0.0.1:8091:8080"      # lab.py 가 쓴다
+    env_file:
+      - ../crypto-lab-secrets/eam.env      # 두 DB 의 전용 계정, 부르는 쪽을 확인할 키의 해시
+    environment:
+      EAM_DB_HOST: eam-db
+      EAM_DB_DBNAME: eam
+      EAM_COPY_HOST: postgres
+      EAM_COPY_DBNAME: cryptolab
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # 최신 계정 상태를 DB 와 백업 밖에 적어 둔다 (DESIGN.md 22.3절). 회사의 인사 시스템이나 통합 로그인을 대신한다
   state-copy:
     image: postgres:17-alpine      # psql 과 sh 만 쓴다
     entrypoint: ["sh", "/job/run.sh"]
     user: postgres
-    networks: [db-net]
+    networks: [db-net, eam-db-net]
     mem_limit: 64m
     memswap_limit: 64m
     env_file:
@@ -139,11 +181,17 @@ networks:
 
   relay-net:
     internal: true                 # 앱과 중계 서버가 만나는 망. 밖으로 나가는 길 없음
+  eam-net:
+    internal: true                 # 앱과 EAM 이 만나는 망. 중계 서버는 닿지 않는다
+  eam-db-net:
+    internal: true                 # 계정 DB 에는 EAM 과 state-copy 만 닿는다
+  eam-port-net:                    # PC에 8091 포트를 열기 위한 망
   front-net:
     internal: true                 # 문과 중계 서버가 만나는 망
   door-net:                        # PC에 8090 포트를 열기 위한 망
 
 volumes:
+  eam-data:
   openbao-data:
   openbao-audit:
   postgres-data:

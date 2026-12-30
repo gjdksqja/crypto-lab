@@ -82,7 +82,7 @@ def sweep_original() -> None:
     """원본을 시험 전으로 되돌린다. 앞선 실행이 중간에 멈췄어도 부를 수 있다."""
     for actor in ("olga", "oscar", "alice", "amy"):
         reset_account(actor)
-    lab.psql("UPDATE app_user SET role = 'MEMBER' WHERE actor_id = 'bob';")
+    lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER")
     lab.unblock_tenant("tenant-c")
     lab.http("DELETE", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}", token=lab.root_token())
 
@@ -101,7 +101,7 @@ def g(tmp_path_factory):
         s.cookies = {a: login(id_token(a)).cookie for a in ("olga", "oscar", "alice", "amy")}
         s.phones = {a: idp._phones[a] for a in s.cookies}
         s.grant = lab.grant_access("alice", "tenant-b", "G01 시험", "manager", doc_no=DOC_B)
-        lab.psql("UPDATE app_user SET role = 'OPERATOR' WHERE actor_id = 'bob';")
+        lab.eam_change("SET_ROLE", "bob", "tests", role="OPERATOR")
         root = lab.root_token()
         lab.http("PUT", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}",
                  {"policy": 'path "transit/keys/*" { capabilities = ["read"] }'}, token=root)
@@ -123,7 +123,7 @@ def g(tmp_path_factory):
         assert (reported.status, approved.status, confirmed.status) == (201, 204, 204)
         assert call("POST", "/route-T1/auth/logout", cookie=s.cookies["alice"]).status == 204
         assert lab.disable_account("amy") and lab.revoke_access(s.grant) and lab.block_tenant("tenant-c", "G01 시험")
-        lab.psql("UPDATE app_user SET role = 'MEMBER' WHERE actor_id = 'bob';")
+        lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER")
         lab.http("DELETE", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}", token=root)
         for token in extra.values():
             lab.revoke_token(token)
@@ -256,7 +256,7 @@ def test_g01_documents(evidence, g):
     assert backup.verdict(r) == "past" and r["tables_match_manifest"] and not r["missing_kek"] and not r["kek_rotated_since"]
     assert r["documents_differ"] == 0 and r["documents_only_in_restored"] == 0 and r["documents_without_key"] == 0
     assert r["documents_blocked_same_ciphertext"] > 0
-    # 양쪽에서 똑같이 안 풀리는 것은 앞선 변조 시험(T1)이 일부러 망가뜨린 문서다. 번호를 그 시험들의 증거와 맞춰 확인했다
+    # 양쪽에서 똑같이 안 풀리는 것은 앞선 변조 시험(T1)이 일부러 망가뜨린 문서다 (번호를 증거와 맞춰 본 결과는 TESTS.md)
     assert set(r["unreadable_in_both"]) <= {"(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')"}
     assert r["readable"] + sum(r["unreadable_in_both"].values()) == r["documents"] and r["fixed_documents_correct"] == r["fixed_documents"]
     assert r["access_reopened"] == [f"grant {g.grant}", "tenant tenant-c"]
@@ -342,6 +342,9 @@ def test_g04_normal_users(evidence, g):
     steps = {"승인": answer(approved), "등록": answer(enrolled), "확인": answer(confirmed), "로그인": answer(olga), "설정 변경": answer(changed)}
     evidence.step("olga", results=steps)
     assert list(steps.values()) == [(204, None), OK, (204, None), OK, OK]
+    opened_by = lab.psql(f"SELECT kind, result, applied_at IS NOT NULL, request_id FROM change_log WHERE change_key = 'reopen:{recovery}';", backup.RESTORE, service="eam-db")
+    evidence.step("복원 환경의 EAM 에 남은 기록 (E05)", reopen=opened_by.split("|")[:3])
+    assert opened_by == f"REOPEN|ALLOW|t|{confirmed.request_id}"
     g.returned = SimpleNamespace(approved=approved, confirmed=confirmed, login=olga)
     g.hidden += [t, code, base64.b32encode(secret).decode(), *(r.cookie.split("=", 1)[1] for r in (boss, alice, olga))]
 
@@ -381,3 +384,31 @@ def test_g05_audit_chain(evidence, g):
     same = (backup.db_state(), backup.kek_versions()) == g.original
     evidence.step("원본", unchanged=same)
     assert same
+
+
+@pytest.mark.scenario("E05", "최신 상태에서 정지된 계정은 복원해도 정지된 채로 열리고, 복원 환경의 EAM 으로 푼다")
+def test_e05_suspended_stays_suspended(evidence, g, tmp_path):
+    """복원 환경에서만 한다. 다시 막아 두고, alice 가 정지된 것으로 바꾼 사본으로 연다."""
+    lab.psql("UPDATE service_state SET hold = true, verified = 'complete';", backup.RESTORE)
+    state = json.loads(lab.STATE_FILE.read_text(encoding="utf-8"))
+    state["accounts"]["alice"]["status"] = "SUSPENDED"
+    path = tmp_path / "accounts.json"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    opened, opened_step = backup.open_restored(state_file=path), now_step()
+    time.sleep(1.1)
+    alice_otp = "SELECT status FROM otp_credential WHERE actor_id = 'alice' AND status <> 'REVOKED';"
+    closed = {"API 키": answer(with_key("alice", by_doc(DOC_A))), "로그인": answer(otp(identified("alice"), totp(idp._phones["alice"]))),
+              "휴대폰 등록": lab.psql(alice_otp, backup.RESTORE)}
+    evidence.step("정지된 계정", opened=opened["accounts"]["alice"], results=closed)
+    assert opened["accounts"]["alice"] == "SUSPENDED" and opened["accounts"]["oscar"] == "ACTIVE"
+    assert closed == {"API 키": (403, "ACCOUNT_SUSPENDED"), "로그인": (403, "ACCOUNT_SUSPENDED"), "휴대폰 등록": "ACTIVE"}
+
+    boss = otp(identified("oscar"), totp(g.phones["oscar"], wait_step(opened_step)))
+    released = restored("POST", "/api/accounts/alice/release", {"reason": "E05 시험"}, cookie=boss.cookie)
+    alice = otp(identified("alice"), totp(idp._phones["alice"], now_step()))
+    logged = lab.psql(f"SELECT kind, requested_by, result, applied_at IS NOT NULL FROM change_log WHERE request_id = '{released.request_id}';",
+                      backup.RESTORE, service="eam-db")
+    evidence.step("다른 운영자가 해제", release=answer(released), login=answer(alice), eam_log=logged,
+                  own_document=answer(restored("GET", by_doc(DOC_A), cookie=alice.cookie)))
+    assert released.body == {"applied": True} and answer(alice) == OK and logged == "RELEASE|oscar|ALLOW|t"
+    assert answer(restored("GET", by_doc(DOC_A), cookie=alice.cookie)) == OK

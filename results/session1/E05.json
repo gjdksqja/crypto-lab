@@ -1,0 +1,39 @@
+{
+  "scenario_id": "E05",
+  "title": "최신 상태에서 정지된 계정은 복원해도 정지된 채로 열리고, 복원 환경의 EAM 으로 푼다",
+  "started_at": "2026-12-30T17:07:03.629815+00:00",
+  "steps": [
+    {
+      "step": "정지된 계정",
+      "opened": "SUSPENDED",
+      "results": {
+        "API 키": [
+          403,
+          "ACCOUNT_SUSPENDED"
+        ],
+        "로그인": [
+          403,
+          "ACCOUNT_SUSPENDED"
+        ],
+        "휴대폰 등록": "ACTIVE"
+      }
+    },
+    {
+      "step": "다른 운영자가 해제",
+      "release": [
+        200,
+        null
+      ],
+      "login": [
+        200,
+        null
+      ],
+      "eam_log": "RELEASE|oscar|ALLOW|t",
+      "own_document": [
+        200,
+        null
+      ]
+    }
+  ],
+  "finished_at": "2026-12-30T17:07:30.565059+00:00"
+}

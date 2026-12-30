@@ -1,0 +1,64 @@
+{
+  "scenario_id": "E06",
+  "title": "두 DB 사이에서 중간에 멈춰도 계정이 잘못 열리지 않는다",
+  "started_at": "2026-12-30T17:05:02.601771+00:00",
+  "steps": [
+    {
+      "step": "새 휴대폰을 확인할 때 EAM 이 멈춤",
+      "http": 503,
+      "reason": "EAM_UNAVAILABLE",
+      "state": "RECOVERING|APPROVED",
+      "otp": "PENDING|0"
+    },
+    {
+      "step": "EAM 은 열었는데 업무 DB 확정에 실패",
+      "http": 500,
+      "state": "ACTIVE|APPROVED",
+      "origin": "ACTIVE",
+      "otp": "PENDING|0",
+      "login": [
+        403,
+        "OTP_NOT_ENROLLED"
+      ],
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    },
+    {
+      "step": "같은 등록으로 다시 확인",
+      "http": 204,
+      "state": "ACTIVE|COMPLETED",
+      "reopen_records": [
+        "ALLOW"
+      ],
+      "new_session": [
+        [
+          200,
+          null
+        ],
+        [
+          200,
+          null
+        ]
+      ],
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    }
+  ],
+  "finished_at": "2026-12-30T17:05:13.569186+00:00"
+}

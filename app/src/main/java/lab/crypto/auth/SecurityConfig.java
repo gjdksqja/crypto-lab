@@ -59,7 +59,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/auth/logout").authenticated()
                         .requestMatchers("/api/records/**", "/api/records", "/api/tenants/**").hasRole(Role.MEMBER.name())
                         .requestMatchers("/api/settings").hasRole(Role.OPERATOR.name())
-                        .requestMatchers("/api/recoveries/**").access(AuthorizationManagers.allOf( // 승인은 API 키로 할 수 없다
+                        .requestMatchers("/api/recoveries/**", "/api/accounts/**").access(AuthorizationManagers.allOf( // 승인, 정지, 해제는 API 키로 할 수 없다
                                 AuthorityAuthorizationManager.hasRole(Role.OPERATOR.name()),
                                 AuthorityAuthorizationManager.hasAuthority(CallerFilter.LOGGED_IN)))
                         .anyRequest().denyAll()) // 새 주소는 여기에 역할을 적어야 열린다

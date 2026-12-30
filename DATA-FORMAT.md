@@ -114,7 +114,7 @@
 
 ### `access_grant` — 다른 회사 자료를 읽을 수 있는 예외 허가
 
-칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 앱 계정은 조회만 할 수 있다.
+칸의 뜻은 [DESIGN.md 9.2절](DESIGN.md), 정의는 `infra/postgres/schema.sql`. 원본은 계정 DB에 있고 여기 있는 것은 사본이다. 앱 계정은 조회만 할 수 있다.
 
 ### `tenant_setting` — 회사 설정
 
@@ -132,9 +132,9 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 
 둘 다 원문의 SHA-256 해시, 사용자, 만료 시각만 있다. 대기표는 로그인에 성공하면 지우고, 등록 번호는 `used_at`에 쓴 시각을 남긴다. 앱은 등록 번호를 만들 수 없다.
 
-### `account_auth` — 계정의 인증 상태
+### `account_auth` — 계정의 인증 상태 (사본)
 
-사용자마다 한 행. `status`는 `ACTIVE`, `RECOVERING`(기기 분실 신고), `DISABLED`(퇴사 등). `epoch`는 세대 번호로, 신고하거나 비활성화하면 1 오르고 내려가지 않는다. 로그인 세션(`lab.auth_epoch`), `login_ticket.auth_epoch`, `access_grant.auth_epoch`에 만든 때의 번호가 들어 있고, 지금 번호와 다르면 쓸 수 없다.
+원본은 계정 DB의 `account`이고 EAM 서비스만 고친다(아래 계정 DB). 사용자마다 한 행. `status`는 `ACTIVE`, `SUSPENDED`(운영자가 정지), `RECOVERING`(기기 분실 신고), `DISABLED`(퇴사 등). `epoch`는 세대 번호로, 신고, 정지, 비활성화하면 1 오르고 내려가지 않는다. 로그인 세션(`lab.auth_epoch`), `login_ticket.auth_epoch`, `access_grant.auth_epoch`에 만든 때의 번호가 들어 있고, 지금 번호와 다르면 쓸 수 없다.
 
 ### `account_recovery` — 기기 분실 신고와 승인
 
@@ -155,6 +155,25 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 ### `audit_event` — 업무 감사 기록
 
 앱 계정은 추가만, `lab_audit` 계정은 읽기만 할 수 있다. 내용은 6절.
+
+### 계정 DB (`eam-db` 컨테이너의 `eam`, EAM 서비스만 접속)
+
+| 표 | 내용 |
+|---|---|
+| `account` | 계정의 원본: 회사, 역할, 상태, 세대 번호 |
+| `access_grant` | 예외 허가의 원본. 칸은 업무 DB의 사본과 같다 |
+| `change_log` | 변경 요청 기록. 거부한 것도 남는다. 추가만 할 수 있고, 고칠 수 있는 칸은 `applied_at`뿐이다 |
+
+`change_log`의 칸: `change_key`(같은 요청을 한 번만 처리하기 위한 번호), `request_id`(앱의 `audit_event`와 같은 값), `caller`(`app` 또는 `admin`), `requested_by`, `kind`(`REPORT_LOST`, `REOPEN`, `SUSPEND`, `RELEASE`, `CREATE`, `SET_ROLE`, `DISABLE`, `ACTIVATE`, `GRANT`, `REVOKE`), `actor_id`, `reason`, `before`, `after`, `result`, `reason_code`, `applied_at`(업무 DB에 반영한 시각. 허용했는데 비어 있으면 아직 반영되지 않은 것).
+
+EAM에 보내는 요청과 답:
+
+```json
+// POST http://eam:8080/changes   (헤더 X-Eam-Key)
+{"kind": "SUSPEND", "change_key": "suspend:bc8c5123-…", "actor_id": "alice", "requested_by": "oscar", "reason": "도용 확인", "request_id": "bc8c5123-…"}
+// 처리했으면 거부여도 200
+{"result": "ALLOW", "reason_code": null, "applied": true, "change_id": "…", "grant_id": null}
+```
 
 ---
 
@@ -298,7 +317,11 @@ PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} �
 | 401 | SESSION_REVOKED | 분실 신고나 비활성화로 세대 번호가 올라 이 세션을 쓸 수 없음 |
 | 403 | ACCOUNT_RECOVERING, ACCOUNT_DISABLED | 계정 복구 중, 비활성 계정 |
 | 409, 404, 403 | RECOVERY_OPEN · RECOVERY_NOT_PENDING, RECOVERY_NOT_FOUND, SELF_APPROVAL | 이미 신고함 · 승인할 상태가 아님, 없는 신고(다른 회사 포함), 본인 승인 |
-| 503 | BLOCK_NOT_SAVED, NOTICE_UNAVAILABLE | 차단이나 알림을 저장하지 못함 |
+| 403 | ACCOUNT_SUSPENDED, SELF_NOT_ALLOWED | 정지된 계정, 자기 계정의 정지나 해제 |
+| 404, 409 | ACCOUNT_NOT_FOUND, ACCOUNT_NOT_CHANGEABLE | 없는 계정(다른 회사 포함), 지금 상태에서 할 수 없는 정지나 해제 |
+| 503 | EAM_UNAVAILABLE | 계정 서비스에 변경을 요청할 수 없음. 계정은 그대로다 |
+| 503 | BLOCK_NOT_SAVED | EAM은 막았지만 업무 DB에 아직 반영되지 않음. **옛 세션이 아직 통한다.** EAM이 될 때까지 다시 쓴다 |
+| 503 | RECOVERY_NOT_SAVED, NOTICE_UNAVAILABLE | 계정은 막혔지만 신고나 알림을 저장하지 못함. 신고를 다시 하면 된다 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 
@@ -357,6 +380,9 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
 | `reencrypt-db.env` | 재암호화 전용 DB 계정 `lab_reencrypt` | compose (reencrypt) |
 | `state-db.env` | 계정 상태만 읽는 DB 계정 `lab_state` | compose (state-copy) |
+| `eam-db.env` | 계정 DB 관리자 | compose (eam-db), `lab.py` |
+| `eam.env` | EAM 서비스가 두 DB에 접속하는 계정, 부르는 쪽 키의 해시 | compose (eam) |
+| `eam-app.env`, `eam-admin-key.json` | EAM에 요청할 때 쓰는 키. 앱용과 `lab.py`용이 다르다 | compose (app-a, app-b), `lab.py` |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |

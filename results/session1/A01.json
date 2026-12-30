@@ -1,7 +1,7 @@
 {
   "scenario_id": "A01",
   "title": "캐시가 있으면 업무 조회 10건 중 1건만 키 서버 기록에 남는다",
-  "started_at": "2026-12-30T16:04:29.898227+00:00",
+  "started_at": "2026-12-30T16:47:34.086275+00:00",
   "steps": [
     {
       "step": "a01-nocache",
@@ -17,8 +17,8 @@
       "cache_hits": 9,
       "kms_calls": 1,
       "kms_log_lines": 2,
-      "rechecks_counted_apart": 35
+      "rechecks_counted_apart": 38
     }
   ],
-  "finished_at": "2026-12-30T16:04:45.508020+00:00"
+  "finished_at": "2026-12-30T16:47:49.779231+00:00"
 }

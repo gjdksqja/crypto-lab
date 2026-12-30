@@ -1,7 +1,7 @@
 {
   "scenario_id": "C05",
   "title": "기록하지 못하면 다시 열지 않고, 차단은 기록과 상관없이 남는다",
-  "started_at": "2026-12-30T16:09:45.181915+00:00",
+  "started_at": "2026-12-30T16:53:07.315409+00:00",
   "steps": [
     {
       "step": "신고할 때 audit_event 에 쓸 수 없음",
@@ -36,10 +36,20 @@
       ]
     },
     {
-      "step": "막는 것 자체를 저장할 수 없음",
+      "step": "신고를 저장할 수 없음",
       "http": 503,
-      "reason": "BLOCK_NOT_SAVED",
-      "state": "ACTIVE|CANCELLED",
+      "reason": "RECOVERY_NOT_SAVED",
+      "state": "RECOVERING|CANCELLED",
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ],
       "error_log": true
     },
     {
@@ -88,5 +98,5 @@
       "state": "ACTIVE|COMPLETED"
     }
   ],
-  "finished_at": "2026-12-30T16:09:59.923348+00:00"
+  "finished_at": "2026-12-30T16:53:21.784470+00:00"
 }
