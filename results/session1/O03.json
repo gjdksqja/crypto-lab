@@ -1,7 +1,7 @@
 {
   "scenario_id": "O03",
   "title": "같은 숫자를 A 와 B 에 동시에 내도 한 번만 로그인된다",
-  "started_at": "2026-12-27T13:33:05.610683+00:00",
+  "started_at": "2026-12-30T15:19:39.319775+00:00",
   "steps": [
     {
       "step": "대기표 2장, 같은 숫자",
@@ -14,8 +14,8 @@
       },
       "new_sessions": 20,
       "winners": {
-        "app-b": 15,
-        "app-a": 5
+        "app-a": 11,
+        "app-b": 9
       },
       "refused": {
         "(401, 'OTP_USED')": 20
@@ -32,12 +32,11 @@
       },
       "new_sessions": 20,
       "winners": {
-        "app-a": 13,
-        "app-b": 7
+        "app-b": 10,
+        "app-a": 10
       },
       "refused": {
-        "(401, 'OTP_USED')": 13,
-        "(401, 'LOGIN_TICKET_INVALID')": 7
+        "(401, 'OTP_USED')": 20
       }
     },
     {
@@ -51,14 +50,14 @@
       },
       "new_sessions": 20,
       "winners": {
-        "app-a": 12,
-        "app-b": 8
+        "app-a": 11,
+        "app-b": 9
       },
       "refused": {
-        "(401, 'LOGIN_TICKET_INVALID')": 14,
-        "(401, 'OTP_USED')": 6
+        "(401, 'LOGIN_TICKET_INVALID')": 12,
+        "(401, 'OTP_USED')": 8
       }
     }
   ],
-  "finished_at": "2026-12-27T13:33:31.038154+00:00"
+  "finished_at": "2026-12-30T15:20:03.740560+00:00"
 }

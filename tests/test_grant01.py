@@ -76,8 +76,8 @@ def test_grant01(evidence, docs):
 
     # 만료: 발급과 만료 시각을 모두 과거로 둔 허가
     lab.psql("INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, "
-             f"granted_by, created_at, expires_at) VALUES ('alice', 'tenant-b', 'READ', 'contact', 'ONE', '{nos['one']}', "
-             f"'GRANT-01 {RUN_ID}', 'manager', now() - interval '2 hours', now() - interval '1 second');")
+             f"granted_by, auth_epoch, created_at, expires_at) VALUES ('alice', 'tenant-b', 'READ', 'contact', 'ONE', '{nos['one']}', "
+             f"'GRANT-01 {RUN_ID}', 'manager', (SELECT epoch FROM account_auth WHERE actor_id = 'alice'), now() - interval '2 hours', now() - interval '1 second');")
     assert read("만료된 허가") == DENY
 
     lab.grant_access("alice", "tenant-b", everything=True, **issue)
@@ -96,7 +96,7 @@ def test_grant01_new_paths_need_auth(evidence):
 
 @pytest.mark.scenario("GRANT-01-db", "잘못된 허가는 DB가 저장을 거부")
 def test_grant01_db_constraints(evidence):
-    cols = "actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, granted_by, expires_at"
+    cols = "actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, granted_by, expires_at, auth_epoch"
     bad = {
         "ONE 인데 문서 번호 없음": ("grant_scope_doc", "'ONE', NULL, 'r', 'manager', now() + interval '1 hour'"),
         "ALL 인데 문서 번호 있음": ("grant_scope_doc", "'ALL', 'D7', 'r', 'manager', now() + interval '1 hour'"),
@@ -106,6 +106,6 @@ def test_grant01_db_constraints(evidence):
     }
     for name, (constraint, values) in bad.items():
         with pytest.raises(subprocess.CalledProcessError) as e:
-            lab.psql(f"BEGIN; INSERT INTO access_grant ({cols}) VALUES ('alice', 'tenant-b', 'READ', 'contact', {values}); ROLLBACK;")
+            lab.psql(f"BEGIN; INSERT INTO access_grant ({cols}) VALUES ('alice', 'tenant-b', 'READ', 'contact', {values}, 1); ROLLBACK;")
         evidence.step(name, rejected_by=constraint)
         assert constraint in e.value.stderr

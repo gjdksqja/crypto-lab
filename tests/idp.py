@@ -127,6 +127,7 @@ def secret_of(reply: Reply) -> bytes:
     return base64.b32decode(parse_qs(urlsplit(reply.body["otpauth_uri"]).query)["secret"][0])
 
 
+ROUTES = {"tenant-a": "route-T1", "tenant-b": "route-T2"}
 _phones: dict[str, bytes] = {}  # 이번 실행에서 등록한 비밀 값. 메모리에만 두고 파일이나 증거에 남기지 않는다
 _lock = threading.Lock()
 
@@ -135,7 +136,7 @@ def fresh_code(actor: str) -> str:
     """지금 로그인에 쓸 수 있는 숫자. 이번 실행에서 처음이면 등록부터 한다."""
     with _lock:
         if actor not in _phones:
-            route = {"tenant-a": "route-T1", "tenant-b": "route-T2"}[lab.USERS[actor]]
+            route = ROUTES[lab.USERS[actor]]
             reset_otp(actor)
             ticket = identify(id_token(actor), route).body["ticket"]
             secret = secret_of(enroll(ticket, lab.issue_enroll_code(actor), route))
@@ -144,6 +145,15 @@ def fresh_code(actor: str) -> str:
         lab.psql("UPDATE otp_credential SET last_step = 0, failed_count = 0, locked_until = NULL "
                  f"WHERE actor_id = {lab.quote(actor)} AND status = 'ACTIVE';")
         return totp(_phones[actor])
+
+
+def reset_account(actor: str) -> None:
+    """DB 관리자 계정으로 복구나 비활성화를 없던 일로 하고, OTP 는 다음 로그인 때 새로 등록하게 한다. 세대 번호는 내리지 않는다."""
+    a = lab.quote(actor)
+    lab.psql(f"UPDATE account_recovery SET status = 'CANCELLED' WHERE actor_id = {a} AND status IN ('REPORTED', 'APPROVED');"
+             f"UPDATE account_auth SET status = 'ACTIVE' WHERE actor_id = {a};")
+    reset_otp(actor)
+    _phones.pop(actor, None)
 
 
 def sessions() -> set[str]:

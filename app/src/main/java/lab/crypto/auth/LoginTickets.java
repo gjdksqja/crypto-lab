@@ -32,24 +32,29 @@ class LoginTickets {
         byte[] random = new byte[32];
         RANDOM.nextBytes(random);
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        jdbc.sql("INSERT INTO login_ticket (ticket_sha256, actor_id, expires_at) VALUES (:h, :a, now() + make_interval(secs => :life))")
+        jdbc.sql("INSERT INTO login_ticket (ticket_sha256, actor_id, auth_epoch, expires_at) VALUES (:h, :a, :e, now() + make_interval(secs => :life))")
                 .param("h", Accounts.sha256Hex(ticket))
                 .param("a", actor.actorId())
+                .param("e", actor.epoch())
                 .param("life", (double) props.ticketLife().toSeconds())
                 .update();
         return ticket;
     }
 
-    /** 대기표의 주인. 본인확인을 통과한 뒤에 바뀌었을 수 있으므로 경로의 회사와 긴급 차단을 다시 확인한다. */
+    private record Owner(String actorId, int authEpoch) {
+    }
+
+    /** 대기표의 주인. 본인확인을 통과한 뒤에 바뀌었을 수 있으므로 계정의 세대 번호, 경로의 회사, 긴급 차단을 다시 확인한다. */
     Actor owner(String ticket, String routeTenant, AuditEvent ev) {
-        Actor actor = ticket == null ? null : jdbc.sql("SELECT actor_id FROM login_ticket WHERE ticket_sha256 = :h AND expires_at > now()")
+        Actor actor = ticket == null ? null : jdbc.sql("SELECT actor_id, auth_epoch FROM login_ticket WHERE ticket_sha256 = :h AND expires_at > now()")
                 .param("h", Accounts.sha256Hex(ticket))
-                .query(String.class)
-                .optional().flatMap(accounts::byId).orElse(null);
+                .query(Owner.class)
+                .optional().flatMap(o -> accounts.byId(o.actorId()).filter(a -> a.epoch() == o.authEpoch())).orElse(null);
         if (actor == null) {
             throw invalid();
         }
         ev.actor(actor);
+        actor.requireNotDisabled();
         if (!actor.tenantId().equals(routeTenant)) {
             throw new LabException(HttpStatus.FORBIDDEN, ReasonCode.ROUTE_TENANT_MISMATCH);
         }

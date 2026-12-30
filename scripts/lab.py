@@ -494,6 +494,7 @@ def users() -> None:
             "INSERT INTO app_user (actor_id, tenant_id, api_key_sha256, role) "
             f"VALUES ('{actor}', '{tenant}', '{digest}', '{'OPERATOR' if actor in OPERATORS else 'MEMBER'}') "
             "ON CONFLICT (actor_id) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, api_key_sha256 = EXCLUDED.api_key_sha256, role = EXCLUDED.role;"
+            f" INSERT INTO account_auth (actor_id) VALUES ('{actor}') ON CONFLICT DO NOTHING;"
         )
     psql("\n".join(stmts))
     write_secret(API_KEYS, json.dumps(keys, indent=2))
@@ -536,9 +537,10 @@ def grant_access(actor: str, tenant: str, reason: str, granted_by: str, hours: f
         raise ValueError("문서 번호(--doc)와 전체(--all) 중 하나만 지정하세요")
     return psql(
         "INSERT INTO access_grant (actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, "
-        "granted_by, expires_at) VALUES "
+        "granted_by, auth_epoch, expires_at) VALUES "
         f"({quote(actor)}, {quote(tenant)}, 'READ', {quote(resource_type)}, '{'ALL' if everything else 'ONE'}', "
-        f"{quote(doc_no)}, {quote(reason)}, {quote(granted_by)}, now() + interval '{float(hours)} hours') "
+        f"{quote(doc_no)}, {quote(reason)}, {quote(granted_by)}, "
+        f"(SELECT epoch FROM account_auth WHERE actor_id = {quote(actor)}), now() + interval '{float(hours)} hours') "
         "RETURNING grant_id;")
 
 
@@ -620,12 +622,45 @@ def unblock_tenant(tenant: str) -> bool:
 
 
 def issue_enroll_code(actor: str, minutes: float = 10) -> str:
-    """OTP 등록 번호. 한 번만 쓸 수 있고, 새로 만들면 전에 만든 번호는 쓸 수 없다. DB 에는 해시만 둔다."""
+    """OTP 등록 번호. 한 번만 쓸 수 있고, 새로 만들면 전에 만든 번호는 쓸 수 없다. DB 에는 해시만 둔다.
+    기기 분실을 신고한 계정은 다른 운영자가 승인한 뒤에만 발급한다 (DESIGN.md 21절)."""
+    status, recovery = psql("SELECT a.status, r.recovery_id FROM account_auth a LEFT JOIN account_recovery r "
+                            f"ON r.actor_id = a.actor_id AND r.status = 'APPROVED' WHERE a.actor_id = {quote(actor)};").split("|")
+    if status == "DISABLED" or status == "RECOVERING" and not recovery:
+        raise ValueError("비활성 계정입니다" if status == "DISABLED" else "아직 승인되지 않은 분실 신고가 있습니다")
     code = secrets.token_urlsafe(24)
     psql(f"BEGIN; DELETE FROM otp_enroll_code WHERE actor_id = {quote(actor)};\n"
-         "INSERT INTO otp_enroll_code (code_sha256, actor_id, expires_at) VALUES "
-         f"('{hashlib.sha256(code.encode()).hexdigest()}', {quote(actor)}, now() + interval '{float(minutes)} minutes'); COMMIT;")
+         "INSERT INTO otp_enroll_code (code_sha256, actor_id, recovery_id, expires_at) VALUES "
+         f"('{hashlib.sha256(code.encode()).hexdigest()}', {quote(actor)}, {quote(recovery or None)}, now() + interval '{float(minutes)} minutes'); COMMIT;")
     return code
+
+
+def disable_account(actor: str) -> bool:
+    """퇴사 등으로 계정을 비활성화한다. 세션, OTP, 예외 허가, API 키를 모두 쓸 수 없고 복구 대상에서도 빠진다."""
+    a = quote(actor)
+    return psql("WITH done AS (UPDATE account_auth SET status = 'DISABLED', epoch = epoch + 1, changed_at = now() "
+                f"WHERE actor_id = {a} AND status <> 'DISABLED' RETURNING actor_id), "
+                "otp AS (UPDATE otp_credential SET status = 'REVOKED' WHERE status <> 'REVOKED' AND actor_id IN (SELECT actor_id FROM done)), "
+                "rec AS (UPDATE account_recovery SET status = 'CANCELLED' WHERE status IN ('REPORTED', 'APPROVED') "
+                "AND actor_id IN (SELECT actor_id FROM done)) SELECT actor_id FROM done;") != ""
+
+
+def send_notices(url: str) -> tuple[int, int]:
+    """저장해 둔 알림을 보낸다. (보낸 수, 남은 수). 응답을 못 받으면 남겨 두고 다음에 같은 번호로 다시 보낸다.
+    그래서 받는 쪽은 같은 알림을 두 번 받을 수 있고, event_id 로 걸러야 한다."""
+    rows = [json.loads(r) for r in psql("SELECT row_to_json(n) FROM (SELECT event_id, actor_id, kind, recovery_id, created_at "
+                                        "FROM notice WHERE sent_at IS NULL ORDER BY created_at) n;").splitlines()]
+    sent = 0
+    for row in rows:
+        ok = 200 <= http("POST", url, row)[0] < 300
+        psql(f"UPDATE notice SET attempts = attempts + 1{', sent_at = now()' if ok else ''} WHERE event_id = {quote(row['event_id'])};")
+        sent += ok
+    return sent, len(rows) - sent
+
+
+def list_recoveries() -> None:
+    print(psql("SELECT to_char(reported_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI'), actor_id, status, coalesce(approved_by, '-'), "
+               "coalesce(approve_reason, '-'), recovery_id FROM account_recovery ORDER BY reported_at DESC LIMIT 20;") or "신고 없음")
 
 
 def list_grants() -> None:
@@ -721,6 +756,9 @@ def main() -> None:
     b.add_argument("--reason", required=True)
     u = sub.add_parser("unblock", help="회사 긴급 차단 해제")
     u.add_argument("--tenant", required=True, choices=TENANTS)
+    sub.add_parser("recoveries", help="기기 분실 신고와 승인 목록")
+    sub.add_parser("disable", help="계정 비활성화 (퇴사 등)").add_argument("--actor", required=True, choices=USERS)
+    sub.add_parser("notify", help="저장해 둔 알림 보내기").add_argument("--to", required=True, help="받는 주소")
     sub.add_parser("keys", help="데이터 키 세대와 문서 수")
     for name, text in (("rotate-kek", "KEK 회전"), ("rewrap", "잠긴 데이터 키를 최신 KEK 로 다시 잠그기"),
                        ("switch-dek", "데이터 키 세대 전환"), ("reencrypt", "옛 키 문서를 현재 키로 다시 암호화")):
@@ -768,6 +806,12 @@ def main() -> None:
             raise SystemExit(f"[lab] {e}")
         except subprocess.CalledProcessError as e:
             raise SystemExit(f"[lab] DB가 허가를 거부했습니다: {e.stderr.strip().splitlines()[0]}")
+    elif args.step == "recoveries":
+        list_recoveries()
+    elif args.step == "disable":
+        log("비활성화 완료. 다음 요청부터 거부" if disable_account(args.actor) else "이미 비활성 계정")
+    elif args.step == "notify":
+        log("알림 보냄 {}건, 남음 {}건".format(*send_notices(args.to)))
     elif args.step == "revoke":
         log("회수 완료" if revoke_access(args.id) else "회수할 허가가 없습니다 (없거나 이미 회수됨)")
     elif args.step == "tokens":

@@ -34,12 +34,17 @@ class OtpEnrollController {
 
     private final LoginTickets tickets;
     private final OtpCredentials otp;
+    private final Accounts accounts;
+    private final Recoveries recoveries;
     private final TransactionTemplate tx;
     private final AuditLog audit;
 
-    OtpEnrollController(LoginTickets tickets, OtpCredentials otp, TransactionTemplate tx, AuditLog audit) {
+    OtpEnrollController(LoginTickets tickets, OtpCredentials otp, Accounts accounts, Recoveries recoveries,
+            TransactionTemplate tx, AuditLog audit) {
         this.tickets = tickets;
         this.otp = otp;
+        this.accounts = accounts;
+        this.recoveries = recoveries;
         this.tx = tx;
         this.audit = audit;
     }
@@ -66,7 +71,10 @@ class OtpEnrollController {
             Actor actor = tickets.owner(body.ticket(), routeTenant, ev);
             otp.checkEnrollable(actor, body.enrollCode());
             Fresh created = fresh = otp.create(actor, ev);
-            commit(ev, () -> otp.save(actor, body.enrollCode(), created));
+            commit(ev, () -> {
+                accounts.lockUnchanged(actor);
+                otp.save(actor, body.enrollCode(), created);
+            });
             return new EnrollResult("otpauth://totp/" + ISSUER + ":" + actor.actorId() + "?secret=" + new Base32().encodeToString(created.secret())
                     + "&issuer=" + ISSUER + "&algorithm=SHA1&digits=6&period=30");
         } catch (LabException e) {
@@ -90,7 +98,17 @@ class OtpEnrollController {
         try {
             Actor actor = tickets.owner(body.ticket(), routeTenant, ev);
             Match match = otp.check(actor, Status.PENDING, body.code(), ev);
-            commit(ev, () -> otp.confirm(match));
+            try {
+                commit(ev, () -> {
+                    recoveries.reopen(actor, ev); // 복구 중이던 계정이면 새 휴대폰과 함께 다시 연다
+                    otp.confirm(match);
+                });
+            } catch (RuntimeException e) {
+                if (!(e instanceof LabException denied && denied.status().is4xxClientError())) {
+                    otp.forgive(match);
+                }
+                throw e;
+            }
         } catch (LabException e) {
             ev.fail(e);
             throw e;

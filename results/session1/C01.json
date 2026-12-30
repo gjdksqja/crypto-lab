@@ -1,0 +1,132 @@
+{
+  "scenario_id": "C01",
+  "title": "분실 신고 → 다른 운영자의 승인 → 새 휴대폰 → 로그인",
+  "started_at": "2026-12-30T15:13:50.766511+00:00",
+  "steps": [
+    {
+      "step": "신고",
+      "http": 201,
+      "state": "RECOVERING|REPORTED",
+      "epoch_up": 1
+    },
+    {
+      "step": "승인 전",
+      "results": {
+        "신고 전 대기표 + 옛 휴대폰": [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ],
+        "새 대기표 + 옛 휴대폰": [
+          403,
+          "ACCOUNT_RECOVERING"
+        ],
+        "또 신고": [
+          409,
+          "RECOVERY_OPEN"
+        ],
+        "신고 전에 받은 등록 번호": [
+          403,
+          "ENROLL_CODE_INVALID"
+        ]
+      },
+      "enroll_code": "발급 거부",
+      "new_sessions": 0
+    },
+    {
+      "step": "승인 → 등록, 확인 전",
+      "listed": [
+        [
+          "olga",
+          "REPORTED"
+        ]
+      ],
+      "results": {
+        "승인": [
+          204,
+          null
+        ],
+        "승인만 된 상태에서 옛 등록 번호": [
+          403,
+          "ENROLL_CODE_INVALID"
+        ],
+        "옛 휴대폰": [
+          403,
+          "ACCOUNT_RECOVERING"
+        ],
+        "새 휴대폰 등록": [
+          200,
+          null
+        ],
+        "확인하기 전에 새 숫자로 로그인": [
+          403,
+          "ACCOUNT_RECOVERING"
+        ]
+      },
+      "state": "RECOVERING|APPROVED",
+      "new_sessions": 0
+    },
+    {
+      "step": "확인 → 로그인 → 옛 휴대폰",
+      "results": [
+        [
+          204,
+          null
+        ],
+        [
+          200,
+          null
+        ],
+        [
+          401,
+          "OTP_INVALID"
+        ]
+      ],
+      "new_session_works": [
+        200,
+        null
+      ],
+      "state": "ACTIVE|COMPLETED",
+      "new_sessions": 1
+    },
+    {
+      "step": "감사 기록과 알림",
+      "chain": [
+        [
+          "recovery.report",
+          "olga",
+          "ALLOW",
+          true,
+          "olga"
+        ],
+        [
+          "recovery.approve",
+          "oscar",
+          "ALLOW",
+          true,
+          "olga"
+        ],
+        [
+          "auth.otp.confirm",
+          "olga",
+          "ALLOW",
+          true,
+          "olga"
+        ]
+      ],
+      "notices": [
+        "RECOVERY_REPORTED|1",
+        "RECOVERY_COMPLETED|1"
+      ]
+    },
+    {
+      "step": "대기표, 등록 번호, 비밀 값, 세션 번호를 DB, 앱 로그, 증거에서 검색",
+      "found": [
+        0,
+        0,
+        0
+      ],
+      "log_has_request": true
+    }
+  ],
+  "finished_at": "2026-12-30T15:14:01.449471+00:00"
+}

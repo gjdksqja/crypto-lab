@@ -1,0 +1,41 @@
+{
+  "scenario_id": "C03-disabled",
+  "title": "비활성 계정은 복구할 수 없다",
+  "started_at": "2026-12-30T15:15:08.526310+00:00",
+  "steps": [
+    {
+      "step": "비활성화한 뒤",
+      "results": {
+        "본인확인": [
+          403,
+          "ACCOUNT_DISABLED"
+        ],
+        "받아 둔 대기표로 신고": [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ],
+        "받아 둔 대기표와 등록 번호로 등록": [
+          401,
+          "LOGIN_TICKET_INVALID"
+        ],
+        "옛 세션": [
+          [
+            401,
+            "SESSION_REVOKED"
+          ],
+          [
+            401,
+            "SESSION_REVOKED"
+          ]
+        ],
+        "API 키": [
+          403,
+          "ACCOUNT_DISABLED"
+        ]
+      },
+      "enroll_code": "발급 거부",
+      "state": "DISABLED"
+    }
+  ],
+  "finished_at": "2026-12-30T15:15:11.058409+00:00"
+}

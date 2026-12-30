@@ -22,7 +22,7 @@ import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -38,14 +38,19 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class CallerFilter extends OncePerRequestFilter {
 
     public static final String ACTOR_ATTR = "lab.actor";
+    /** 세션에 넣는 값: 로그인한 때의 계정 세대 번호. */
+    static final String EPOCH_ATTR = "lab.auth_epoch";
+    /** OTP 까지 통과한 로그인에만 주는 권한. API 키로 온 요청에는 없다. */
+    static final String LOGGED_IN = "LOGGED_IN";
     static final String RELAY_KEY = "X-Lab-Relay-Key";
     static final String TENANT = "X-Lab-Tenant"; // 중계 서버의 신원을 확인한 뒤에만 읽는다
     static final String LOGIN = "/auth/login";
     static final String OTP = "/auth/otp";
+    static final String RECOVERY = "/auth/recovery";
     static final String OTP_ENROLL = "/auth/otp/enroll";
     static final String OTP_CONFIRM = "/auth/otp/confirm";
     /** 아직 세션이 없는 요청. 중계 서버의 신원만 여기서 확인하고, 본인확인 결과나 대기표는 컨트롤러가 확인한다. */
-    static final String[] BEFORE_SESSION = {LOGIN, OTP, OTP_ENROLL, OTP_CONFIRM};
+    static final String[] BEFORE_SESSION = {LOGIN, OTP, OTP_ENROLL, OTP_CONFIRM, RECOVERY};
 
     private final Accounts accounts;
     private final LoginProperties props;
@@ -72,7 +77,9 @@ public class CallerFilter extends OncePerRequestFilter {
             Actor actor = relayed ? viaRelay(request, ev) : accounts.byApiKey(request.getHeader("Authorization"))
                     .orElseThrow(CallerFilter::unauthenticated);
             if (actor != null) {
-                authenticate(actor);
+                ev.actor(actor);
+                actor.requireActive();
+                authenticate(actor, relayed);
                 request.setAttribute(ACTOR_ATTR, actor);
             }
         } catch (LabException e) {
@@ -108,6 +115,10 @@ public class CallerFilter extends OncePerRequestFilter {
         }
         Actor actor = accounts.byId(login.getName()).orElseThrow(CallerFilter::unauthenticated);
         ev.actor(actor);
+        // 분실 신고 뒤에는 세션이 남아 있어도 받지 않는다. 신고와 동시에 만들어진 세션과 백업에서 되살아난 세션도 여기서 막힌다
+        if (!Integer.valueOf(actor.epoch()).equals(session.getAttribute(EPOCH_ATTR))) {
+            throw new LabException(HttpStatus.UNAUTHORIZED, ReasonCode.SESSION_REVOKED);
+        }
         if (!actor.tenantId().equals(tenant)) {
             throw new LabException(HttpStatus.FORBIDDEN, ReasonCode.ROUTE_TENANT_MISMATCH);
         }
@@ -121,10 +132,10 @@ public class CallerFilter extends OncePerRequestFilter {
     }
 
     /** 이 요청에만 쓰는 로그인 정보. 세션에 저장하는 것은 LoginController 뿐이다. */
-    private static void authenticate(Actor actor) {
+    private static void authenticate(Actor actor, boolean loggedIn) {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor.actorId(), null,
-                List.of(new SimpleGrantedAuthority("ROLE_" + actor.role()))));
+                AuthorityUtils.createAuthorityList(loggedIn ? new String[] {"ROLE_" + actor.role(), LOGGED_IN} : new String[] {"ROLE_" + actor.role()})));
         SecurityContextHolder.setContext(context);
     }
 

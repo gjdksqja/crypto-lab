@@ -41,7 +41,7 @@ public class RelayController {
     private static final Logger log = LoggerFactory.getLogger(RelayController.class);
     private static final String SESSION_COOKIE = "LAB_SESSION";
     /** 전달하는 경로. 점, %, // 가 들어간 주소는 맞지 않으므로 다른 주소로 바뀌어 해석될 여지가 없다. */
-    private static final Pattern PATH = Pattern.compile("/(auth/(login|logout|otp|otp/enroll|otp/confirm)|api(/[A-Za-z0-9_-]+)+)");
+    private static final Pattern PATH = Pattern.compile("/(auth/(login|logout|recovery|otp|otp/enroll|otp/confirm)|api(/[A-Za-z0-9_-]+)+)");
     private static final List<String> RESPONSE_HEADERS = List.of("Content-Type", "Set-Cookie", "Cache-Control", "X-Request-Id");
 
     private final RelayProperties props;

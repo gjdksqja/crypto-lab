@@ -42,6 +42,11 @@ class OtpCredentials {
     private static final Logger log = LoggerFactory.getLogger(OtpCredentials.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern CODE = Pattern.compile("[0-9]{6}");
+    /** 복구 중이면 승인된 그 신고의 등록 번호만, 아니면 신고와 상관없는 번호만 받는다. 신고 전에 받아 둔 번호는 복구에 쓸 수 없다. */
+    private static final String CODE_FITS = """
+             CASE WHEN :recovering THEN recovery_id IN
+                (SELECT recovery_id FROM account_recovery WHERE actor_id = :a AND status = 'APPROVED')
+            ELSE recovery_id IS NULL END""";
 
     private final JdbcClient jdbc;
     private final KmsRegistry kms;
@@ -62,8 +67,9 @@ class OtpCredentials {
         }
         boolean usable = enrollCode != null && jdbc.sql("""
                 SELECT EXISTS (SELECT FROM otp_enroll_code
-                WHERE code_sha256 = :h AND actor_id = :a AND used_at IS NULL AND expires_at > now())""")
-                .param("h", Accounts.sha256Hex(enrollCode)).param("a", actor.actorId()).query(Boolean.class).single();
+                WHERE code_sha256 = :h AND actor_id = :a AND used_at IS NULL AND expires_at > now()
+                AND """ + CODE_FITS + ")")
+                .param("h", Accounts.sha256Hex(enrollCode)).param("recovering", actor.state() == Actor.State.RECOVERING).param("a", actor.actorId()).query(Boolean.class).single();
         if (!usable) {
             throw enrollCodeInvalid();
         }
@@ -83,8 +89,9 @@ class OtpCredentials {
     void save(Actor actor, String enrollCode, Fresh fresh) {
         int used = jdbc.sql("""
                 UPDATE otp_enroll_code SET used_at = now()
-                WHERE code_sha256 = :h AND actor_id = :a AND used_at IS NULL AND expires_at > now()""")
-                .param("h", Accounts.sha256Hex(enrollCode)).param("a", actor.actorId()).update();
+                WHERE code_sha256 = :h AND actor_id = :a AND used_at IS NULL AND expires_at > now()
+                AND """ + CODE_FITS)
+                .param("h", Accounts.sha256Hex(enrollCode)).param("recovering", actor.state() == Actor.State.RECOVERING).param("a", actor.actorId()).update();
         if (used == 0) {
             throw enrollCodeInvalid();
         }
@@ -145,6 +152,12 @@ class OtpCredentials {
         if (confirmed == 0) {
             throw notEnrolled();
         }
+    }
+
+    /** 트랜잭션 안에서 부른다. 예전 휴대폰과 확인을 기다리던 등록을 모두 폐기한다. */
+    void revokeAll(Actor actor) {
+        jdbc.sql("UPDATE otp_credential SET status = 'REVOKED' WHERE actor_id = :a AND status <> 'REVOKED'")
+                .param("a", actor.actorId()).update();
     }
 
     /** 숫자는 맞았는데 저장하지 못했다. 서버 문제이므로 틀린 횟수에서 뺀다. */

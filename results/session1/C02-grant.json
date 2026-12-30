@@ -1,0 +1,73 @@
+{
+  "scenario_id": "C02-grant",
+  "title": "복구 전에 받은 예외 허가도 쓸 수 없다",
+  "started_at": "2026-12-30T15:14:09.980095+00:00",
+  "steps": [
+    {
+      "step": "다른 회사 문서 조회 (상태, 사유, 원문 받음)",
+      "results": {
+        "신고 전": [
+          [
+            200,
+            null,
+            true
+          ],
+          [
+            200,
+            null,
+            true
+          ]
+        ],
+        "신고 뒤 옛 세션": [
+          [
+            401,
+            "SESSION_REVOKED",
+            false
+          ],
+          [
+            401,
+            "SESSION_REVOKED",
+            false
+          ]
+        ],
+        "복구 뒤 옛 세션": [
+          [
+            401,
+            "SESSION_REVOKED",
+            false
+          ],
+          [
+            401,
+            "SESSION_REVOKED",
+            false
+          ]
+        ],
+        "복구 뒤 새 세션 + 옛 허가": [
+          [
+            403,
+            "FORBIDDEN_TENANT",
+            false
+          ],
+          [
+            403,
+            "FORBIDDEN_TENANT",
+            false
+          ]
+        ],
+        "새로 허가": [
+          [
+            200,
+            null,
+            true
+          ],
+          [
+            200,
+            null,
+            true
+          ]
+        ]
+      }
+    }
+  ],
+  "finished_at": "2026-12-30T15:14:14.001274+00:00"
+}

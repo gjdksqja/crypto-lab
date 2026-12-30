@@ -171,6 +171,50 @@ CREATE TABLE IF NOT EXISTS otp_credential (
 CREATE UNIQUE INDEX IF NOT EXISTS otp_one_active ON otp_credential (actor_id) WHERE status = 'ACTIVE';
 CREATE UNIQUE INDEX IF NOT EXISTS otp_one_pending ON otp_credential (actor_id) WHERE status = 'PENDING';
 
+-- 계정의 인증 상태 (DESIGN.md 21절). 앱이 회사, 역할, API 키를 고칠 수 없게 app_user 와 나눴다. 행이 없는 사용자는 로그인할 수 없다
+CREATE TABLE IF NOT EXISTS account_auth (
+    actor_id    TEXT PRIMARY KEY REFERENCES app_user (actor_id),
+    status      TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RECOVERING', 'DISABLED')),
+    epoch       INT NOT NULL DEFAULT 1,       -- 세대 번호. 오르면 그 전의 세션, 대기표, 예외 허가를 쓸 수 없다
+    changed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO account_auth (actor_id) SELECT actor_id FROM app_user ON CONFLICT DO NOTHING;
+
+-- 만들어진 때의 세대 번호. 이 칸이 생기기 전의 대기표(0)는 쓸 수 없고, 허가는 첫 세대의 것으로 본다
+ALTER TABLE login_ticket ADD COLUMN IF NOT EXISTS auth_epoch INT NOT NULL DEFAULT 0;
+ALTER TABLE access_grant ADD COLUMN IF NOT EXISTS auth_epoch INT NOT NULL DEFAULT 1;
+ALTER TABLE access_grant ALTER COLUMN auth_epoch DROP DEFAULT;
+
+-- 기기 분실 신고와 승인
+CREATE TABLE IF NOT EXISTS account_recovery (
+    recovery_id     UUID PRIMARY KEY,
+    actor_id        TEXT NOT NULL REFERENCES app_user (actor_id),    -- 신고한 사람이자 복구할 계정
+    status          TEXT NOT NULL DEFAULT 'REPORTED' CHECK (status IN ('REPORTED', 'APPROVED', 'COMPLETED', 'CANCELLED')),
+    reported_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    approved_by     TEXT REFERENCES app_user (actor_id),
+    approved_at     TIMESTAMPTZ,
+    approve_reason  TEXT,                     -- 본인이 맞는지 무엇으로 확인했는가
+    completed_at    TIMESTAMPTZ,
+    CONSTRAINT recovery_not_self CHECK (approved_by <> actor_id),
+    CONSTRAINT recovery_approved CHECK (status NOT IN ('APPROVED', 'COMPLETED')
+        OR (approved_by IS NOT NULL AND approved_at IS NOT NULL AND btrim(approve_reason) <> ''))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS recovery_one_open ON account_recovery (actor_id) WHERE status IN ('REPORTED', 'APPROVED');
+
+-- 복구용 등록 번호는 승인된 신고에 묶는다. 처음 등록할 때는 NULL
+ALTER TABLE otp_enroll_code ADD COLUMN IF NOT EXISTS recovery_id UUID REFERENCES account_recovery (recovery_id);
+
+-- 보낼 알림. 계정 변경과 함께 저장하고 lab.py notify 가 따로 보낸다. 받는 쪽은 event_id 로 중복을 거른다
+CREATE TABLE IF NOT EXISTS notice (
+    event_id     UUID PRIMARY KEY,
+    actor_id     TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    recovery_id  UUID,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    attempts     INT NOT NULL DEFAULT 0,
+    sent_at      TIMESTAMPTZ
+);
+
 -- 로그인 세션. Spring Session 이 정한 표 모양 그대로다 (org/springframework/session/jdbc/schema-postgresql.sql)
 CREATE TABLE IF NOT EXISTS spring_session (
     primary_id             CHAR(36) NOT NULL,

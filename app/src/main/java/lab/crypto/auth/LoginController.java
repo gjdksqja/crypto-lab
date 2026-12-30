@@ -131,6 +131,11 @@ public class LoginController {
         if (accounts.tenantBlocked(actor.tenantId())) {
             return new Outcome(null, new LabException(HttpStatus.FORBIDDEN, ReasonCode.TENANT_BLOCKED));
         }
+        try {
+            actor.requireNotDisabled(); // 복구 중인 사람은 신고하고 다시 등록해야 하므로 대기표까지는 준다
+        } catch (LabException e) {
+            return new Outcome(null, e);
+        }
         String ticket = tickets.issue(actor);
         ev.saveAllowed();
         return new Outcome(ticket, null);
@@ -143,6 +148,7 @@ public class LoginController {
         AuditEvent ev = audit.begin("auth.login", null);
         try {
             Actor actor = tickets.owner(body.ticket(), routeTenant, ev);
+            actor.requireActive();
             Match match = otp.check(actor, Status.ACTIVE, body.code(), ev);
             String sessionId = open(actor, body.ticket(), match, request.getRequestedSessionId(), ev);
             ev.committed();
@@ -160,10 +166,11 @@ public class LoginController {
         }
     }
 
-    /** 아래 다섯 가지는 함께 확정되거나 함께 취소된다. 취소되면 유효한 동안 같은 대기표와 숫자로 다시 시도할 수 있다. */
+    /** 계정이 그대로인지 확인한 뒤의 다섯 가지는 함께 확정되거나 함께 취소된다. 취소되면 유효한 동안 같은 대기표와 숫자로 다시 시도할 수 있다. */
     private String open(Actor actor, String ticket, Match match, String oldSession, AuditEvent ev) {
         try {
             return tx.execute(status -> {
+                accounts.lockUnchanged(actor);
                 otp.use(match);
                 tickets.use(ticket);
                 String sessionId = startSession(sessions, actor, oldSession); // 이전 세션 삭제, 새 세션 저장
@@ -197,7 +204,7 @@ public class LoginController {
     }
 
     /**
-     * 세션에는 사용자 ID 만 넣는다. 회사, 역할, 예외 허가는 요청마다 DB 에서 다시 확인한다.
+     * 세션에는 사용자 ID 와 로그인한 때의 세대 번호만 넣는다. 회사, 역할, 예외 허가는 요청마다 DB 에서 다시 확인한다.
      * request.getSession() 으로 만들면 응답을 보낼 때 따로 저장되므로, 저장소에 직접 저장해 트랜잭션에 넣는다.
      */
     private static <S extends Session> String startSession(SessionRepository<S> sessions, Actor actor, String oldSession) {
@@ -209,6 +216,7 @@ public class LoginController {
             }
             S session = sessions.createSession();
             session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+            session.setAttribute(CallerFilter.EPOCH_ATTR, actor.epoch());
             sessions.save(session);
             return session.getId();
         } catch (DataAccessException e) {

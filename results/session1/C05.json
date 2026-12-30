@@ -1,0 +1,92 @@
+{
+  "scenario_id": "C05",
+  "title": "기록하지 못하면 다시 열지 않고, 차단은 기록과 상관없이 남는다",
+  "started_at": "2026-12-30T15:15:13.427597+00:00",
+  "steps": [
+    {
+      "step": "신고할 때 audit_event 에 쓸 수 없음",
+      "http": 503,
+      "reason": "AUDIT_UNAVAILABLE",
+      "state": "RECOVERING|REPORTED",
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    },
+    {
+      "step": "신고할 때 notice 에 쓸 수 없음",
+      "http": 503,
+      "reason": "NOTICE_UNAVAILABLE",
+      "state": "RECOVERING|REPORTED",
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    },
+    {
+      "step": "막는 것 자체를 저장할 수 없음",
+      "http": 503,
+      "reason": "BLOCK_NOT_SAVED",
+      "state": "ACTIVE|CANCELLED",
+      "error_log": true
+    },
+    {
+      "step": "승인을 기록할 수 없음",
+      "http": 503,
+      "reason": "AUDIT_UNAVAILABLE",
+      "state": "RECOVERING|REPORTED"
+    },
+    {
+      "step": "새 휴대폰을 확인할 때 audit_event 에 쓸 수 없음",
+      "http": 503,
+      "reason": "AUDIT_UNAVAILABLE",
+      "state": "RECOVERING|APPROVED",
+      "otp": "PENDING|0",
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    },
+    {
+      "step": "새 휴대폰을 확인할 때 notice 에 쓸 수 없음",
+      "http": 503,
+      "reason": "NOTICE_UNAVAILABLE",
+      "state": "RECOVERING|APPROVED",
+      "otp": "PENDING|0",
+      "old_session": [
+        [
+          401,
+          "SESSION_REVOKED"
+        ],
+        [
+          401,
+          "SESSION_REVOKED"
+        ]
+      ]
+    },
+    {
+      "step": "다시 쓸 수 있게 한 뒤 같은 등록으로 확인",
+      "http": 204,
+      "state": "ACTIVE|COMPLETED"
+    }
+  ],
+  "finished_at": "2026-12-30T15:15:27.613000+00:00"
+}

@@ -88,6 +88,13 @@ public class AuditEvent {
         return this;
     }
 
+    /** 계정 복구. 신고, 승인, 완료를 신고 번호로 잇는다. subject 는 복구할 계정이다. */
+    public AuditEvent recovery(UUID recoveryId, String subject) {
+        fields.put("target_id", recoveryId.toString());
+        fields.put("subject", subject);
+        return this;
+    }
+
     public AuditEvent dek(DekHandle dek) {
         fields.put("kms_id", dek.kmsId());
         fields.put("key_id", dek.kekName());

@@ -18,6 +18,9 @@ GRANT SELECT, INSERT, DELETE ON used_login_token TO lab_app;
 GRANT SELECT, INSERT, DELETE ON login_ticket TO lab_app;
 GRANT SELECT, UPDATE (used_at) ON otp_enroll_code TO lab_app;  -- 등록 번호는 앱이 만들 수 없다
 GRANT SELECT, INSERT, UPDATE (status, last_step, failed_count, locked_until, confirmed_at) ON otp_credential TO lab_app;
+GRANT SELECT, UPDATE (status, epoch, changed_at) ON account_auth TO lab_app;
+GRANT SELECT, INSERT, UPDATE (status, approved_by, approved_at, approve_reason, completed_at) ON account_recovery TO lab_app;
+GRANT INSERT ON notice TO lab_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON spring_session, spring_session_attributes TO lab_app;
 
 -- 재암호화 작업 전용 계정 lab_reencrypt. 웹 서버(lab_app)는 저장된 암호문을 수정할 수 없고, 이 계정만 할 수 있다.

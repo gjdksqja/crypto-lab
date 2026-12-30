@@ -12,6 +12,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
@@ -57,6 +59,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/auth/logout").authenticated()
                         .requestMatchers("/api/records/**", "/api/records", "/api/tenants/**").hasRole(Role.MEMBER.name())
                         .requestMatchers("/api/settings").hasRole(Role.OPERATOR.name())
+                        .requestMatchers("/api/recoveries/**").access(AuthorizationManagers.allOf( // 승인은 API 키로 할 수 없다
+                                AuthorityAuthorizationManager.hasRole(Role.OPERATOR.name()),
+                                AuthorityAuthorizationManager.hasAuthority(CallerFilter.LOGGED_IN)))
                         .anyRequest().denyAll()) // 새 주소는 여기에 역할을 적어야 열린다
                 .exceptionHandling(e -> e.authenticationEntryPoint(
                                 (request, response, cause) -> CallerFilter.writeError(response, CallerFilter.unauthenticated()))

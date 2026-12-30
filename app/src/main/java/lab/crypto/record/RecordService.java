@@ -185,11 +185,12 @@ public class RecordService {
                 JOIN record r ON r.tenant_id = g.target_tenant_id AND r.field_name = g.resource_type
                 WHERE g.actor_id = :a AND g.target_tenant_id = :t AND r.doc_no = :no AND g.action = 'READ'
                   AND (g.scope = 'ALL' OR (g.scope = 'ONE' AND g.doc_no = r.doc_no))
-                  AND g.revoked_at IS NULL AND g.expires_at > now()
+                  AND g.revoked_at IS NULL AND g.expires_at > now() AND g.auth_epoch = :epoch
                 ORDER BY g.scope DESC, g.expires_at DESC  -- 좁은 허가(ONE)를 먼저 쓴다
                 LIMIT 1
                 """)
                 .param("a", actor.actorId())
+                .param("epoch", actor.epoch())
                 .param("t", targetTenantId)
                 .param("no", docNo)
                 .query(UUID.class)

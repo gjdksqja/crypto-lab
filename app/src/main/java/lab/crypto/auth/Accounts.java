@@ -6,12 +6,20 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Optional;
 
+import lab.crypto.web.LabException;
+import lab.crypto.web.ReasonCode;
+
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /** 사용자와 소속 회사, 역할 조회. 언제나 여기(app_user)에서 가져온다. */
 @Component
 public class Accounts {
+
+    private static final String SELECT = """
+            SELECT u.actor_id, u.tenant_id, u.role, a.status AS state, a.epoch
+            FROM app_user u JOIN account_auth a ON a.actor_id = u.actor_id WHERE\s""";
 
     private final JdbcClient jdbc;
 
@@ -24,17 +32,34 @@ public class Accounts {
         if (header == null || !header.startsWith("Bearer ") || header.length() < 20) {
             return Optional.empty();
         }
-        return jdbc.sql("SELECT actor_id, tenant_id, role FROM app_user WHERE api_key_sha256 = :h")
+        return jdbc.sql(SELECT + "u.api_key_sha256 = :h")
                 .param("h", sha256Hex(header.substring("Bearer ".length()).trim()))
                 .query(Actor.class)
                 .optional();
     }
 
     Optional<Actor> byId(String actorId) {
-        return jdbc.sql("SELECT actor_id, tenant_id, role FROM app_user WHERE actor_id = :a")
+        return jdbc.sql(SELECT + "u.actor_id = :a")
                 .param("a", actorId)
                 .query(Actor.class)
                 .optional();
+    }
+
+    /**
+     * 트랜잭션 안에서 부른다. 처음 확인한 뒤로 상태와 세대 번호가 그대로인지 다시 보고, 끝날 때까지 바뀌지 않게 잠근다.
+     * 동시에 들어온 분실 신고는 이 트랜잭션이 끝난 뒤에 처리되고, 신고가 먼저 확정됐으면 여기서 거부된다.
+     */
+    void lockUnchanged(Actor actor) {
+        Actor now = jdbc.sql(SELECT + "u.actor_id = :a FOR SHARE OF a")
+                .param("a", actor.actorId())
+                .query(Actor.class)
+                .single();
+        if (now.state() != actor.state()) {
+            now.requireActive();
+        }
+        if (now.state() != actor.state() || now.epoch() != actor.epoch()) {
+            throw new LabException(HttpStatus.UNAUTHORIZED, ReasonCode.SESSION_REVOKED);
+        }
     }
 
     public boolean tenantBlocked(String tenantId) {

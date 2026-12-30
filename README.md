@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -60,6 +60,8 @@ C:\dev\crypto-lab
 │     ├─ auth/LoginTickets.java     # ★ 대기표: 만들기, 주인 확인, 한 번만 쓰기
 │     ├─ auth/OtpCredentials.java   # ★ OTP 저장과 숫자 확인: 틀린 횟수 제한, 쓴 숫자 막기
 │     ├─ auth/OtpEnrollController.java  # OTP 등록과 확인
+│     ├─ auth/RecoveryController.java, Recoveries.java  # ★ 기기 분실 신고, 승인, 계정 다시 열기
+│     ├─ auth/Accounts.java         # ★ 사용자, 계정 상태와 세대 번호 조회
 │     ├─ auth/Totp.java             # OTP 숫자 계산 (RFC 6238, java-otp)
 │     ├─ setting/SettingService.java  # ★ 회사 설정 한 칸 수정 (낙관적 락, 감사 기록과 한 트랜잭션)
 │     ├─ audit/AuditEvent.java, AuditLog.java  # ★ 감사 기록: DB 표에 저장, 못 남기면 문서를 막음

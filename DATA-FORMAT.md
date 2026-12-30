@@ -132,6 +132,18 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 
 둘 다 원문의 SHA-256 해시, 사용자, 만료 시각만 있다. 대기표는 로그인에 성공하면 지우고, 등록 번호는 `used_at`에 쓴 시각을 남긴다. 앱은 등록 번호를 만들 수 없다.
 
+### `account_auth` — 계정의 인증 상태
+
+사용자마다 한 행. `status`는 `ACTIVE`, `RECOVERING`(기기 분실 신고), `DISABLED`(퇴사 등). `epoch`는 세대 번호로, 신고하거나 비활성화하면 1 오르고 내려가지 않는다. 로그인 세션(`lab.auth_epoch`), `login_ticket.auth_epoch`, `access_grant.auth_epoch`에 만든 때의 번호가 들어 있고, 지금 번호와 다르면 쓸 수 없다.
+
+### `account_recovery` — 기기 분실 신고와 승인
+
+`recovery_id`(감사 기록의 `target_id`와 같은 값), 신고한 `actor_id`, `status`(`REPORTED` → `APPROVED` → `COMPLETED`, 또는 `CANCELLED`), 승인한 사람과 시각, 확인한 근거(`approve_reason`). 사용자마다 끝나지 않은 신고는 하나다. `otp_enroll_code.recovery_id`가 복구용 등록 번호를 이 신고에 묶는다.
+
+### `notice` — 보낼 알림
+
+`event_id`, 대상 `actor_id`, `kind`(`RECOVERY_REPORTED`, `RECOVERY_COMPLETED`), `recovery_id`, 시도 횟수, 보낸 시각(`sent_at`, 아직이면 NULL). 연락처와 비밀 값은 넣지 않는다.
+
 ### `otp_credential` — 등록한 OTP
 
 `wrapped_secret`은 비밀 값 20바이트를 OpenBao의 `auth-otp-kek`로 직접 잠근 값이다(`vault:v1:…`). `last_step`은 마지막으로 성공한 30초 구간의 번호(1970년부터의 초 ÷ 30)이고, 이보다 뒤의 숫자만 받는다. 상태는 `PENDING`(확인 전, 10분), `ACTIVE`, `REVOKED`다.

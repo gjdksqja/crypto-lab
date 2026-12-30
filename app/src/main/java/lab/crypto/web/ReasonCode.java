@@ -15,6 +15,15 @@ public final class ReasonCode {
     public static final String OTP_NOT_ENROLLED = "OTP_NOT_ENROLLED";   // 403 확인까지 끝난 OTP 등록이 없음
     public static final String OTP_ALREADY_ENROLLED = "OTP_ALREADY_ENROLLED"; // 409 이미 등록함
     public static final String ENROLL_CODE_INVALID = "ENROLL_CODE_INVALID"; // 403 등록 번호가 없거나 남의 것, 만료됨, 이미 씀
+    public static final String SESSION_REVOKED = "SESSION_REVOKED";     // 401 계정의 세대 번호가 오르기 전에 만든 세션
+    public static final String ACCOUNT_RECOVERING = "ACCOUNT_RECOVERING"; // 403 기기 분실을 신고해 막혀 있음
+    public static final String ACCOUNT_DISABLED = "ACCOUNT_DISABLED";   // 403 비활성 계정
+    public static final String BLOCK_NOT_SAVED = "BLOCK_NOT_SAVED";     // 503 신고를 받았지만 계정을 막지 못함
+    public static final String RECOVERY_OPEN = "RECOVERY_OPEN";         // 409 이미 신고해서 진행 중
+    public static final String RECOVERY_NOT_FOUND = "RECOVERY_NOT_FOUND"; // 404 신고가 없거나 다른 회사의 신고
+    public static final String RECOVERY_NOT_PENDING = "RECOVERY_NOT_PENDING"; // 409 승인을 기다리는 신고가 아님
+    public static final String SELF_APPROVAL = "SELF_APPROVAL";         // 403 자기 신고를 스스로 승인할 수 없음
+    public static final String NOTICE_UNAVAILABLE = "NOTICE_UNAVAILABLE"; // 503 보낼 알림을 저장하지 못함
     public static final String ROUTE_TENANT_MISMATCH = "ROUTE_TENANT_MISMATCH"; // 403 경로의 회사와 사용자의 소속이 다름
     public static final String BAD_REQUEST = "BAD_REQUEST";             // 400 입력 오류
     public static final String FORBIDDEN_TENANT = "FORBIDDEN_TENANT";   // 403 다른 회사 데이터
