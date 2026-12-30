@@ -1,6 +1,6 @@
 """키와 DB 를 한 세트로 백업하고, 원본과 분리된 환경에 복원해 비교한다 (DESIGN.md 15절).
 
-`python scripts/lab.py backup | restore | restore-open | restore-down` 으로 실행한다.
+`python scripts/lab.py backup | backup-accounts | restore | restore-open | restore-down` 으로 실행한다.
 암호화하지 않은 백업은 디스크에 쓰지 않는다. 메모리로 받아 바로 암호화한다 (실습 크기라서 가능하다).
 """
 
@@ -36,7 +36,7 @@ DB_FILE, KEY_FILE, EAM_FILE = "db.dump.cms", "openbao.snap.cms", "eam.dump.cms" 
 # 비교하는 표 (DESIGN.md 22.5절). 세션, 대기표, 쓴 본인확인 결과는 복원하면 버리므로 뺀다. audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
 TABLES = ("tenant", "app_user", "dek", "record", "access_grant", "tenant_setting",
           "account_auth", "account_recovery", "otp_credential", "otp_enroll_code", "notice")
-EAM_TABLES = ("account", "access_grant", "change_log")
+EAM_TABLES = ("account", "access_grant", "change_log", "tenant_block")
 IGNORED = {"otp_credential": ("last_step", "failed_count", "locked_until")}  # 로그인할 때마다 바뀌는 칸
 AUDIT_COUNT = "SELECT count(*) FROM audit_event;"
 
@@ -131,7 +131,11 @@ def backup(root: Path = BACKUPS) -> Path:
         "needed_kek_versions": {k: int(v) for k, v in (r.split("|") for r in needed)},
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
-    target = root / datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    return save(root, "", files, manifest)
+
+
+def save(root: Path, suffix: str, files: dict[str, bytes], manifest: dict) -> Path:
+    target = root / (datetime.now().strftime("%Y-%m-%d_%H%M%S") + suffix)
     partial = root / (target.name + ".partial")  # 다 쓴 뒤에 이름을 바꾼다. 쓰다 만 폴더를 백업으로 오해하지 않게
     partial.mkdir()
     for name, data in files.items():
@@ -141,11 +145,40 @@ def backup(root: Path = BACKUPS) -> Path:
     return target
 
 
-def check_files(source: Path) -> dict:
+def dump_accounts() -> tuple[bytes, dict[str, str], datetime]:
+    """(계정 DB 의 덤프, 표마다의 해시, 기준 시각)"""
+    as_of, env = datetime.now(timezone.utc), lab.read_env(lab.EAM_DB_ENV)
+    before = db_state(tables=EAM_TABLES, service="eam-db")
+    dump = compose_bytes("eam-db", "pg_dump", "-Fc", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"])
+    if db_state(tables=EAM_TABLES, service="eam-db") != before:
+        raise RuntimeError("계정 DB 를 읽는 동안 계정이 바뀌었습니다. 다시 실행하세요")
+    return dump, before, as_of
+
+
+def backup_accounts(root: Path = BACKUPS) -> Path:
+    """계정 DB 만 백업한다. 전체 백업보다 훨씬 작고 빨라서 자주 할 수 있다."""
+    if not root.exists():
+        lab.private_folder(root) if root == BACKUPS else root.mkdir(parents=True)
+    dump, tables, as_of = dump_accounts()
+    files = {EAM_FILE: encrypt(dump)}
+    return save(root, "_accounts", files, {"format": "accounts", "created_at": as_of.isoformat(), "eam_tables": tables,
+                                           "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}})
+
+
+def last_accounts() -> tuple[str, float] | None:
+    """계정 DB 가 든 가장 최근 백업의 (이름, 지난 초)."""
+    found = [(json.loads(p.read_text(encoding="utf-8")), p.parent.name) for p in BACKUPS.glob("*/manifest.json") if not p.parent.name.endswith(".partial")]
+    made = [(datetime.fromisoformat(m["created_at"]), name) for m, name in found if EAM_FILE in m["files"]]
+    return (max(made)[1], (datetime.now(timezone.utc) - max(made)[0]).total_seconds()) if made else None
+
+
+def check_files(source: Path, needed: tuple[str, ...] = (DB_FILE, KEY_FILE)) -> dict:
     """복원을 시작하기 전에 파일이 목록과 같은지 확인한다."""
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-    if manifest["format"] not in (1, 2) or not {DB_FILE, KEY_FILE} <= manifest["files"].keys():
+    if manifest["format"] not in (1, 2, "accounts"):
         raise RuntimeError(f"모르는 백업 형식: {manifest['format']}")
+    if not set(needed) <= manifest["files"].keys():
+        raise RuntimeError(f"이 백업에는 {', '.join(sorted(set(needed) - manifest['files'].keys()))} 이 없습니다")
     for name in manifest["files"]:
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != manifest["files"][name]:
             raise RuntimeError(f"백업 파일이 목록과 다릅니다: {name}")
@@ -173,8 +206,9 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     tokens = clean_tokens()
     env = lab.read_env(lab.PG_ENV)
     lab.create_db_accounts(RESTORE)
-    compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
-                  "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
+    with old_role("postgres"):
+        compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
+                      "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
     # 백업 목록과의 비교는 표를 지금 모양으로 고치기 전에 한다. 고치면 칸이 늘어 예전 백업의 해시와 달라진다
     manifest["restored_tables"] = db_state(RESTORE, manifest["tables"])
     # 예전 백업에 없는 표를 만들고, 덤프에 없는 DB 자체의 권한을 다시 적용한다.
@@ -197,16 +231,32 @@ def restore(source: Path, keys: Path | None = None) -> dict:
             "tokens": tokens}
 
 
-def restore_accounts(source: Path, manifest: dict) -> None:
-    """계정 DB 를 복원한다. EAM 서비스는 아직 켜지 않는다. 켜면 옛 계정 상태를 업무 DB 에 쓸 수 있기 때문이다."""
+@contextmanager
+def old_role(service: str):
+    """예전 백업에는 지금은 없앤 DB 계정(lab_state)에 준 권한이 들어 있다. 넣는 동안만 이름을 만들고 지운다. 로그인은 할 수 없다."""
+    lab.psql("CREATE ROLE lab_state NOLOGIN;", RESTORE, service=service)
+    try:
+        yield
+    finally:
+        lab.psql("DROP OWNED BY lab_state; DROP ROLE lab_state;", RESTORE, service=service)
+
+
+def put_accounts(dump: bytes, tables: dict[str, str]) -> None:
+    """복원 환경의 계정 DB 내용을 덤프로 통째로 바꾼다. 비교는 표를 지금 모양으로 고치기 전에 한다."""
     env = lab.read_env(lab.EAM_DB_ENV)
+    with old_role("eam-db"):
+        compose_bytes("eam-db", "pg_restore", "--clean", "--if-exists", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
+                      "-d", env["POSTGRES_DB"], data=dump, project=RESTORE)
+    if db_state(RESTORE, tables, "eam-db") != tables:
+        raise RuntimeError("복원한 계정 DB 가 원래 내용과 다릅니다")
+
+
+def restore_accounts(source: Path, manifest: dict) -> None:
+    """백업 세트의 계정 DB 를 복원한다. EAM 서비스는 아직 켜지 않는다. 켜면 옛 계정 상태를 업무 DB 에 쓸 수 있기 때문이다."""
     if EAM_FILE not in manifest["files"]:
-        return lab.eam_database(RESTORE)  # 예전 백업. 열 때 업무 DB 의 사본으로 채운다
+        return lab.eam_database(RESTORE)  # 계정 서비스를 나누기 전의 백업. 열 때 최신 계정으로 채운다
     dump = decrypt((source / EAM_FILE).read_bytes())
-    lab.eam_database(RESTORE, lambda: compose_bytes("eam-db", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
-                                                    "-d", env["POSTGRES_DB"], data=dump, project=RESTORE))
-    if db_state(RESTORE, EAM_TABLES, "eam-db") != manifest["eam_tables"]:
-        raise RuntimeError("복원한 계정 DB 가 백업 목록과 다릅니다")
+    lab.eam_database(RESTORE, lambda: put_accounts(dump, manifest["eam_tables"]))
 
 
 @contextmanager
@@ -367,32 +417,40 @@ def recovery(manifest: dict, started: datetime, verified: datetime) -> dict:
             "seconds_to_verified": round(spent.total_seconds(), 1), "rto_met": spent <= RTO}
 
 
-STATE_MAX_LAG = timedelta(minutes=1)  # 장애가 난 때보다 이보다 오래된 사본은 믿지 않는다
+ACCOUNTS_MAX_LAG = timedelta(minutes=10)  # 계정 DB 까지 잃었을 때, 장애보다 이보다 오래된 계정 백업은 믿지 않는다
+
+# 최신 계정 DB 에서 읽는 것. phone_kept: 휴대폰은 그대로인데 세대 번호만 오른 때의 번호들 (정지, 예전 복원)
+LATEST = """SELECT jsonb_build_object(
+    'accounts', (SELECT jsonb_object_agg(a.actor_id, jsonb_build_object('status', a.status, 'epoch', a.epoch, 'role', a.role,
+        'phone_kept', (SELECT coalesce(jsonb_agg((c.after->>'epoch')::int), '[]') FROM change_log c WHERE c.actor_id = a.actor_id AND c.result = 'ALLOW'
+                       AND (c.kind = 'SUSPEND' OR c.kind = 'RESTORE' AND (c.after->>'phone_kept')::boolean)),
+        'last_report', (SELECT c.request_id FROM change_log c WHERE c.actor_id = a.actor_id AND c.result = 'ALLOW' AND c.kind = 'REPORT_LOST'
+                        ORDER BY c.at DESC LIMIT 1))) FROM account a),
+    'blocked', (SELECT coalesce(jsonb_object_agg(tenant_id, reason), '{}') FROM tenant_block));"""
 
 
-def load_state(path: Path, failed_at: datetime, backup_at: datetime) -> dict:
-    """최신 계정 상태 사본. 없거나, 모양이 다르거나, 오래됐으면 멈춘다."""
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-        as_of = datetime.fromisoformat(state["as_of"])
-        assert state["format"] == 1 and as_of.tzinfo and state["accounts"]
-        assert all(isinstance(reason, str) for reason in state["blocked"].values())
-        for a in state["accounts"].values():
-            assert a["status"] in ("ACTIVE", "SUSPENDED", "RECOVERING", "DISABLED") and a["role"] in ("MEMBER", "OPERATOR")
-            assert type(a["epoch"]) is int and a["epoch"] > 0
-            for name in ("credential_id", "recovery_id"):
-                assert a[name] is None or uuid.UUID(a[name])
-    except FileNotFoundError:
-        raise RuntimeError("최신 계정 상태 사본이 없습니다. 누가 퇴사했고 분실했는지 알 수 없어 열지 않습니다") from None
-    except (AssertionError, ValueError, KeyError, TypeError, AttributeError):
-        raise RuntimeError("최신 계정 상태 사본을 읽을 수 없습니다. 열지 않습니다") from None
-    if as_of < max(failed_at - STATE_MAX_LAG, backup_at) or as_of > datetime.now(timezone.utc) + STATE_MAX_LAG:
-        raise RuntimeError(f"최신 계정 상태 사본의 시각이 맞지 않습니다: {state['as_of']}. 그사이의 신고나 퇴사를 알 수 없어 열지 않습니다")
-    return state
+def latest_accounts(source: Path | None, failed_at: datetime, backup_at: datetime) -> tuple[dict, str]:
+    """최신 계정 DB 를 복원 환경에 넣고 상태를 읽는다. source 가 없으면 살아 있는 계정 DB. 최신이라고 볼 수 없으면 멈춘다."""
+    if source:
+        manifest = check_files(source, (EAM_FILE,))
+        dump, tables, as_of = decrypt((source / EAM_FILE).read_bytes()), manifest["eam_tables"], datetime.fromisoformat(manifest["created_at"])
+        if as_of < max(failed_at - ACCOUNTS_MAX_LAG, backup_at) or as_of > datetime.now(timezone.utc) + timedelta(minutes=1):
+            raise RuntimeError(f"계정 백업의 시각이 맞지 않습니다: {manifest['created_at']}. 그사이의 신고나 퇴사를 알 수 없어 열지 않습니다")
+    else:
+        try:
+            dump, tables, as_of = dump_accounts()
+        except subprocess.CalledProcessError:
+            raise RuntimeError("계정 DB 에 접속할 수 없습니다. 누가 퇴사했고 분실했는지 알 수 없어 열지 않습니다. "
+                               "계정 DB 도 잃었으면 --accounts 로 최근 계정 백업을 지정하세요") from None
+    lab.compose("stop", "eam", project=RESTORE, capture=True)
+    put_accounts(dump, tables)
+    lab.eam_database(RESTORE)
+    return json.loads(lab.psql(LATEST, RESTORE, service="eam-db")), as_of.isoformat()
 
 
-def open_restored(failed_at: datetime | None = None, state_file: Path | None = None) -> dict:
-    """권한을 최신 상태에 맞추고 복원 환경을 연다 (DESIGN.md 22.4절). failed_at: 원본이 멈춘 시각. 없으면 지금."""
+def open_restored(failed_at: datetime | None = None, accounts: Path | None = None) -> dict:
+    """권한을 최신 계정에 맞추고 복원 환경을 연다 (DESIGN.md 22.4절). failed_at: 원본이 멈춘 시각. 없으면 지금.
+    accounts: 계정 DB 도 잃었을 때 대신 쓸 백업."""
     if not lab.compose("ps", "-q", "--status", "running", "postgres", project=RESTORE, capture=True).stdout.strip():
         raise RuntimeError("복원 환경이 없습니다. 먼저 restore 를 실행하세요")
     hold, verified, backup_at = lab.psql("SELECT hold, coalesce(verified, ''), backup_at FROM service_state;", RESTORE).split("|")
@@ -401,16 +459,29 @@ def open_restored(failed_at: datetime | None = None, state_file: Path | None = N
     if verified not in ("complete", "past"):
         raise RuntimeError(f"문서 확인이 끝나지 않았거나 통과하지 못했습니다: {verified or '확인 전'}")
     failed_at = (failed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    state = load_state(state_file or lab.STATE_FILE, failed_at, datetime.fromisoformat(backup_at))
+    state, as_of = latest_accounts(accounts, failed_at, datetime.fromisoformat(backup_at))
     sql, grants = ((lab.PG_SQL / name).read_text(encoding="utf-8") for name in ("restore-open.sql", "app-role.sql"))
     # 설명 줄에 적힌 이름까지 바꾸지 않도록 첫 BEGIN 뒤만 바꾼다
     head, body = sql.split("BEGIN;", 1)
     body = body.replace("{grants}", grants).replace("{state}", lab.quote(json.dumps(state)))
     opened = json.loads(lab.psql(f"SET client_min_messages = warning;\n{head}BEGIN;{body}", RESTORE))
-    # 정리한 결과를 복원한 계정 DB 에도 넣고 EAM 을 켠다. 이때부터 정지, 분실 신고, 재등록이 된다
-    lab.seed_eam(RESTORE)
+    record_cleanup(opened["phone_kept"])
     lab.compose("up", "-d", "--no-build", "--no-deps", "--wait", "eam", project=RESTORE, capture=True)
-    return opened | {"state_as_of": state["as_of"]}
+    return opened | {"accounts_as_of": as_of}
+
+
+def record_cleanup(phone_kept: list[str]) -> None:
+    """정리하면서 바꾼 상태와 세대 번호를 복원 환경의 계정 DB 에도 넣고 기록을 남긴다. 이때부터 정지, 분실 신고, 재등록이 된다."""
+    cleaned = lab.psql("SELECT json_agg(json_build_object('actor_id', actor_id, 'status', status, 'epoch', epoch)) FROM account_auth;", RESTORE)
+    lab.psql(f"""BEGIN;
+CREATE TEMP TABLE cleaned ON COMMIT DROP AS SELECT * FROM json_to_recordset({lab.quote(cleaned)}) AS x(actor_id TEXT, status TEXT, epoch INT);
+INSERT INTO change_log (change_key, caller, requested_by, kind, actor_id, reason, before, after, result, applied_at)
+SELECT 'restore:' || gen_random_uuid(), 'restore-open', 'backup.py', 'RESTORE', a.actor_id, '복원한 뒤 정리', to_jsonb(a) - 'changed_at',
+       to_jsonb(a) - 'changed_at' || jsonb_build_object('status', c.status, 'epoch', c.epoch, 'phone_kept', a.actor_id = ANY(ARRAY[{", ".join(map(lab.quote, phone_kept))}]::text[])),
+       'ALLOW', now()
+FROM account a JOIN cleaned c ON c.actor_id = a.actor_id;
+UPDATE account a SET status = c.status, epoch = c.epoch, changed_at = now() FROM cleaned c WHERE c.actor_id = a.actor_id;
+COMMIT;""", RESTORE, service="eam-db")
 
 
 def restore_down() -> None:
@@ -432,9 +503,10 @@ VERDICTS = {
 }
 
 
-def main(step: str, source: str | None, keys: str | None = None, failed_at: datetime | None = None) -> None:
-    if step == "backup":
-        path = backup()
+def main(step: str, source: str | None, keys: str | None = None, failed_at: datetime | None = None,
+         accounts: str | None = None) -> None:
+    if step in ("backup", "backup-accounts"):
+        path = backup() if step == "backup" else backup_accounts()
         size = sum(f.stat().st_size for f in path.iterdir())
         lab.log(f"백업 완료: {path} ({size / 1024:.0f} KB)")
     elif step == "restore-down":
@@ -442,14 +514,14 @@ def main(step: str, source: str | None, keys: str | None = None, failed_at: date
         lab.log("복원 환경 삭제. 원본과 백업 파일은 그대로")
     elif step == "restore-open":
         try:
-            done = open_restored(failed_at)
+            done = open_restored(failed_at, find(accounts) if accounts else None)
         except RuntimeError as e:
             raise SystemExit(f"[lab] 열지 않음: {e}") from None
         for k, v in done.items():
             lab.log(f"  {k}: {v}")
         lab.log("복원 환경을 열었음. 모두 다시 로그인해야 하고, RECOVERING 계정은 다른 운영자의 승인과 재등록이 필요함")
     else:
-        found = sorted(p for p in BACKUPS.glob("*") if (p / "manifest.json").exists() and not p.name.endswith(".partial"))
+        found = sorted(p for p in BACKUPS.glob("*") if (p / DB_FILE).exists() and not p.name.endswith(".partial"))
         if not (source or found):
             raise SystemExit("[lab] 백업이 없습니다")
         path, key_path = find(source or found[-1].name), find(keys) if keys else None

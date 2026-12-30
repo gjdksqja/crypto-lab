@@ -117,23 +117,6 @@ services:
       timeout: 3s
       retries: 20
 
-  # 최신 계정 상태를 DB 와 백업 밖에 적어 둔다 (DESIGN.md 22.3절). 회사의 인사 시스템이나 통합 로그인을 대신한다
-  state-copy:
-    image: postgres:17-alpine      # psql 과 sh 만 쓴다
-    entrypoint: ["sh", "/job/run.sh"]
-    user: postgres
-    networks: [db-net, eam-db-net]
-    mem_limit: 64m
-    memswap_limit: 64m
-    env_file:
-      - ../crypto-lab-secrets/state-db.env   # 계정 상태만 읽는 전용 DB 계정 (lab_state)
-    volumes:
-      - ./infra/state-copy:/job:ro
-      - ../crypto-lab-state:/state
-    depends_on:
-      postgres:
-        condition: service_healthy
-
   relay:                           # 중계 서버. DB와 키 서버에 닿지 않고 앱에 전달만 한다 (DESIGN.md 17절)
     build:
       context: ./relay
@@ -184,7 +167,7 @@ networks:
   eam-net:
     internal: true                 # 앱과 EAM 이 만나는 망. 중계 서버는 닿지 않는다
   eam-db-net:
-    internal: true                 # 계정 DB 에는 EAM 과 state-copy 만 닿는다
+    internal: true                 # 계정 DB 에는 EAM 만 닿는다
   eam-port-net:                    # PC에 8091 포트를 열기 위한 망
   front-net:
     internal: true                 # 문과 중계 서버가 만나는 망

@@ -1,35 +1,35 @@
 {
   "scenario_id": "T1-04",
   "title": "암호문을 다른 레코드로 옮기면 AAD 불일치로 거부",
-  "started_at": "2026-12-30T17:01:48.007441+00:00",
+  "started_at": "2026-12-30T17:27:54.455506+00:00",
   "steps": [
     {
       "step": "copy (nonce, ct) X → Y (same tenant, same DEK)",
-      "source": "ec8a4bc1-87f0-4fcb-83de-bedb9c30bbfd",
-      "target": "28953bbd-2be5-4df4-afa8-ae9a597f0336"
+      "source": "3eae62c3-14f3-4398-95be-50e462a59821",
+      "target": "8996feb8-c85f-479c-9c58-60f918435aeb"
     },
     {
       "step": "GET Y",
-      "record_id": "28953bbd-2be5-4df4-afa8-ae9a597f0336",
+      "record_id": "8996feb8-c85f-479c-9c58-60f918435aeb",
       "status": 500,
       "reason_code": "DECRYPT_FAILED"
     },
     {
       "step": "GET X (원본은 정상)",
-      "record_id": "ec8a4bc1-87f0-4fcb-83de-bedb9c30bbfd",
+      "record_id": "3eae62c3-14f3-4398-95be-50e462a59821",
       "status": 200
     },
     {
       "step": "copy (dek_id, nonce, ct) tenant-b → tenant-a record X",
-      "source": "7a829db0-caaa-44c9-8ae5-b491581020ff",
-      "target": "ec8a4bc1-87f0-4fcb-83de-bedb9c30bbfd"
+      "source": "525c663b-2642-4987-a371-8ec80c60b0e6",
+      "target": "3eae62c3-14f3-4398-95be-50e462a59821"
     },
     {
       "step": "GET X",
-      "record_id": "ec8a4bc1-87f0-4fcb-83de-bedb9c30bbfd",
+      "record_id": "3eae62c3-14f3-4398-95be-50e462a59821",
       "status": 500,
       "reason_code": "DECRYPT_FAILED"
     }
   ],
-  "finished_at": "2026-12-30T17:01:48.608699+00:00"
+  "finished_at": "2026-12-30T17:27:55.037882+00:00"
 }

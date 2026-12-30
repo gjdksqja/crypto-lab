@@ -8,7 +8,8 @@
     python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
     python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
     python scripts/lab.py restore [--from <시각>] [--keys <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
-    python scripts/lab.py restore-open [--failed-at <시각>]   # 끊은 권한이 되살아나지 않게 정리하고 복원 환경 열기
+    python scripts/lab.py backup-accounts               # 계정 DB 만 백업 (자주)
+    python scripts/lab.py restore-open [--failed-at <시각>] [--accounts <백업>]   # 끊은 권한이 되살아나지 않게 정리하고 복원 환경 열기
     python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
     python scripts/lab.py audit-match [--hours 1] | audit-alerts [--hours 24]   # 앱과 키 서버의 기록 맞춰 보기, 경보 규칙
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
@@ -76,8 +77,6 @@ API_KEYS = SECRETS / "api-keys.json"
 RELAY_ENV = SECRETS / "relay.env"      # 중계 서버의 비밀 키: 중계 서버만 사용
 IDP_KEY = SECRETS / "idp-private.pem"  # 본인확인 기관(모사)의 서명 키: 시험 스크립트만 사용
 LOGIN_ENV = SECRETS / "login.env"      # 앱이 쓰는 검사용 값: 중계 서버 키의 해시, 기관의 공개 키. 비밀 아님
-STATE_DB_ENV = SECRETS / "state-db.env"  # 계정 상태만 읽는 DB 계정: state-copy 만 사용
-STATE_FILE = ROOT.parent / "crypto-lab-state" / "accounts.json"  # 최신 계정 상태 사본. 비밀 아님 (DESIGN.md 22.3절)
 EAM_DB_ENV = SECRETS / "eam-db.env"    # 계정 DB 의 관리자 계정: lab.py 만 사용
 EAM_ENV = SECRETS / "eam.env"          # EAM 서비스: 두 DB 의 전용 계정, 부르는 쪽 키의 해시
 EAM_APP_ENV = SECRETS / "eam-app.env"  # 앱이 EAM 에 요청할 때 쓰는 키
@@ -211,13 +210,8 @@ def bootstrap() -> None:
     if not AUDIT_DB_ENV.exists():
         write_secret(AUDIT_DB_ENV, f"LAB_DB_USER=lab_audit\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
         log("audit-db.env 생성 (crypto-lab-secrets/)")
-    if not STATE_DB_ENV.exists():
-        write_secret(STATE_DB_ENV, f"LAB_DB_USER=lab_state\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
-        log("state-db.env 생성 (crypto-lab-secrets/)")
     if not (EAM_DB_ENV.exists() and EAM_ENV.exists() and EAM_APP_ENV.exists() and EAM_ADMIN_FILE.exists()):
         eam_keys()
-    if not STATE_FILE.parent.exists():
-        private_folder(STATE_FILE.parent)
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
     if not (RELAY_ENV.exists() and IDP_KEY.exists() and LOGIN_ENV.exists()):
@@ -491,8 +485,8 @@ def create_role(role: str, password: str, project: tuple[str, ...] = (), service
 
 
 def create_db_accounts(project: tuple[str, ...] = ()) -> None:
-    """앱, 재암호화 작업, 감사 조회, 상태 사본, EAM 의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
-    for account in map(read_env, (APP_DB_ENV, REENC_DB_ENV, AUDIT_DB_ENV, STATE_DB_ENV)):
+    """앱, 재암호화 작업, 감사 조회, EAM 의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
+    for account in map(read_env, (APP_DB_ENV, REENC_DB_ENV, AUDIT_DB_ENV)):
         create_role(account["LAB_DB_USER"], account["LAB_DB_PASSWORD"], project)
     eam = read_env(EAM_ENV)
     create_role(eam["EAM_COPY_USER"], eam["EAM_COPY_PASSWORD"], project)
@@ -503,7 +497,7 @@ def migrate() -> None:
     create_db_accounts()
     sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
-    log("테이블과 DB 계정(lab_app, lab_reencrypt, lab_audit, lab_state, lab_eam) 권한 적용")
+    log("테이블과 DB 계정(lab_app, lab_reencrypt, lab_audit, lab_eam) 권한 적용")
     eam_database()
     if psql("SELECT count(*) FROM account;", service="eam-db") == "0":
         copied = seed_eam()
@@ -514,29 +508,29 @@ def migrate() -> None:
 def eam_database(project: tuple[str, ...] = (), restore=None) -> None:
     """계정 DB 의 테이블과 권한 (DESIGN.md 23절). restore: 테이블을 만들기 전에 백업을 넣는 함수."""
     compose("up", "-d", "--wait", "eam-db", project=project, capture=True)
-    service, state = read_env(EAM_ENV), read_env(STATE_DB_ENV)
+    service = read_env(EAM_ENV)
     create_role(service["EAM_DB_USER"], service["EAM_DB_PASSWORD"], project, "eam-db")
-    create_role(state["LAB_DB_USER"], state["LAB_DB_PASSWORD"], project, "eam-db")
     if restore:
         restore()
     sql = (ROOT / "infra" / "eam" / "schema.sql").read_text(encoding="utf-8")
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;", project, service="eam-db")
 
 
-def seed_eam(project: tuple[str, ...] = ()) -> int:
-    """업무 DB 의 사본대로 계정 DB 를 채운다. 처음 나눌 때와, 복원한 환경을 열 때만 쓴다."""
+def seed_eam() -> int:
+    """업무 DB 에 있던 계정을 계정 DB 로 옮긴다. 계정 서비스를 처음 나눌 때 한 번만 쓴다."""
     accounts = psql("SELECT coalesce(json_agg(json_build_object('actor_id', a.actor_id, 'tenant_id', u.tenant_id, 'role', u.role, "
-                    "'status', a.status, 'epoch', a.epoch)), '[]') FROM account_auth a JOIN app_user u ON u.actor_id = a.actor_id;", project)
-    grants = psql("SELECT coalesce(json_agg(g), '[]') FROM access_grant g;", project)
+                    "'status', a.status, 'epoch', a.epoch)), '[]') FROM account_auth a JOIN app_user u ON u.actor_id = a.actor_id;")
+    grants = psql("SELECT coalesce(json_agg(g), '[]') FROM access_grant g;")
+    blocks = psql("SELECT coalesce(json_agg(json_build_object('tenant_id', tenant_id, 'reason', blocked_reason, 'blocked_at', blocked_at)), '[]') "
+                  "FROM tenant WHERE blocked_at IS NOT NULL;")
     psql(f"BEGIN; INSERT INTO account (actor_id, tenant_id, role, status, epoch) SELECT actor_id, tenant_id, role, status, epoch "
-         f"FROM json_populate_recordset(NULL::account, {quote(accounts)}) "
-         "ON CONFLICT (actor_id) DO UPDATE SET role = EXCLUDED.role, status = EXCLUDED.status, epoch = EXCLUDED.epoch, changed_at = now();\n"
-         f"INSERT INTO access_grant SELECT * FROM json_populate_recordset(NULL::access_grant, {quote(grants)}) ON CONFLICT DO NOTHING; COMMIT;",
-         project, service="eam-db")
+         f"FROM json_populate_recordset(NULL::account, {quote(accounts)});\n"
+         f"INSERT INTO access_grant SELECT * FROM json_populate_recordset(NULL::access_grant, {quote(grants)});\n"
+         f"INSERT INTO tenant_block SELECT * FROM json_populate_recordset(NULL::tenant_block, {quote(blocks)}); COMMIT;", service="eam-db")
     return len(json.loads(accounts))
 
 
-def eam_change(kind: str, actor: str, requested_by: str = "lab.py", key: str | None = None, base: str = EAM, **fields) -> dict:
+def eam_change(kind: str, actor: str | None, requested_by: str = "lab.py", key: str | None = None, base: str = EAM, **fields) -> dict:
     """EAM 에 변경을 요청한다. 거부면 result 가 DENY. 사본에 반영되지 않았으면 예외."""
     status, body = http("POST", f"{base}/changes", {"kind": kind, "actor_id": actor, "requested_by": requested_by,
                                                     "change_key": key or f"{kind.lower()}:{secrets.token_hex(16)}", **fields},
@@ -551,7 +545,7 @@ def eam_change(kind: str, actor: str, requested_by: str = "lab.py", key: str | N
 def list_changes(actor: str | None, limit: int) -> None:
     print("시각 | 보낸 곳 | 요청한 사람 | 요청 | 계정 | 결과 | 사유 코드 | 전 -> 후 | 반영 | 요청 번호")
     where = f"WHERE actor_id = {quote(actor)}" if actor else ""
-    print(psql("SELECT to_char(at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI:SS'), caller, requested_by, kind, actor_id, result, coalesce(reason_code, '-'), "
+    print(psql("SELECT to_char(at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI:SS'), caller, requested_by, kind, coalesce(actor_id, tenant_id), result, coalesce(reason_code, '-'), "
                "coalesce(before->>'status', '-') || ' -> ' || coalesce(after->>'status', '-'), "
                "CASE WHEN result = 'DENY' THEN '-' WHEN applied_at IS NULL THEN '안 됨' ELSE '됨' END, coalesce(request_id::text, '-') "
                f"FROM change_log {where} ORDER BY at DESC LIMIT {int(limit)};", service="eam-db") or "기록 없음")
@@ -560,7 +554,7 @@ def list_changes(actor: str | None, limit: int) -> None:
 def app() -> None:
     compose("up", "-d", "--build", "--wait", "eam")
     log(f"eam 실행 중 ({EAM})")
-    compose("up", "-d", "--build", *APPS, "relay", "relay-door", "state-copy")
+    compose("up", "-d", "--build", *APPS, "relay", "relay-door")
     for name, base in APPS.items():
         wait_app(name, base)
         log(f"{name} 실행 중 ({base})")
@@ -709,14 +703,12 @@ def docs_using(dek_id: str) -> int:
 
 
 def block_tenant(tenant: str, reason: str) -> bool:
-    """회사 긴급 차단. 모든 서버에서 다음 요청부터 이 회사 자료의 조회와 저장을 거부한다."""
-    return psql(f"UPDATE tenant SET blocked_at = now(), blocked_reason = {quote(reason)} "
-                f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NULL RETURNING tenant_id;") != ""
+    """회사 긴급 차단. 모든 서버에서 다음 요청부터 이 회사 자료의 조회와 저장을 거부한다. 원본과 기록은 EAM 에 있다."""
+    return eam_change("BLOCK", None, tenant_id=tenant, reason=reason)["result"] == "ALLOW"
 
 
 def unblock_tenant(tenant: str) -> bool:
-    return psql("UPDATE tenant SET blocked_at = NULL, blocked_reason = NULL "
-                f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NOT NULL RETURNING tenant_id;") != ""
+    return eam_change("UNBLOCK", None, tenant_id=tenant)["result"] == "ALLOW"
 
 
 def issue_enroll_code(actor: str, minutes: float = 10, project: tuple[str, ...] = ()) -> str:
@@ -802,11 +794,12 @@ def status() -> None:
     compose("ps")
     st = seal_status()
     log(f"OpenBao initialized={st.get('initialized')} sealed={st.get('sealed')} version={st.get('version')}")
-    try:
-        age = (datetime.now(timezone.utc) - datetime.fromisoformat(json.loads(STATE_FILE.read_text(encoding="utf-8"))["as_of"])).total_seconds()
-        log(f"계정 상태 사본: {age:.0f}초 전" + (" ← 멈춰 있음. 이대로 원본을 잃으면 복원한 서비스를 열 수 없음" if age > 60 else ""))
-    except (OSError, ValueError, KeyError):
-        log("계정 상태 사본: 없음. python scripts/lab.py app 으로 켜세요")
+    import backup
+    last = backup.last_accounts()
+    log(f"마지막 계정 백업: {last[0]} ({last[1] / 60:.0f}분 전)" if last else "계정 백업: 없음. python scripts/lab.py backup-accounts")
+    waiting = psql("SELECT count(*) FROM change_log WHERE result = 'ALLOW' AND applied_at IS NULL;", service="eam-db")
+    if waiting != "0":
+        log(f"업무 DB 에 아직 반영되지 않은 계정 변경: {waiting}건")
     if ADMIN_FILE.exists() and st.get("sealed") is False:
         for kek in (*TENANTS.values(), OTP_KEK):
             code, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin_token())
@@ -880,12 +873,14 @@ def main() -> None:
     for name, text, hours in (("audit-match", "앱 감사 기록과 OpenBao 감사 기록을 맞춰 보기", 1),
                               ("audit-alerts", "경보 규칙 D01, D02 로 검토할 사건 찾기", 24)):
         sub.add_parser(name, help=text).add_argument("--hours", type=float, default=hours)
-    sub.add_parser("backup", help="키와 DB 를 한 세트로 백업")
+    sub.add_parser("backup", help="키, 업무 DB, 계정 DB 를 한 세트로 백업")
+    sub.add_parser("backup-accounts", help="계정 DB 만 백업. 몇 초면 끝나므로 자주 한다")
     rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
     rs.add_argument("--keys", help="키만 다른 백업에서 가져올 때 그 폴더 이름 (부분 복구가 될 수 있음)")
     op = sub.add_parser("restore-open", help="복원한 환경의 권한을 최신 상태에 맞추고 열기")
     op.add_argument("--failed-at", type=datetime.fromisoformat, help="원본이 멈춘 시각 (예: 2026-12-31T14:00+09:00). 없으면 지금")
+    op.add_argument("--accounts", help="계정 DB 도 잃었을 때 최신 상태로 쓸 백업 폴더 이름. 없으면 살아 있는 계정 DB 를 쓴다")
     ch = sub.add_parser("changes", help="EAM 에 남은 계정 변경 요청 기록")
     ch.add_argument("--actor")
     ch.add_argument("--limit", type=int, default=20)
@@ -898,9 +893,10 @@ def main() -> None:
     sub.add_parser("token-prune", help="주인 없는 토큰 폐기")
     args = parser.parse_args()
     os.chdir(ROOT)
-    if args.step in ("backup", "restore", "restore-open", "restore-down"):
+    if args.step in ("backup", "backup-accounts", "restore", "restore-open", "restore-down"):
         import backup
-        backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None), getattr(args, "failed_at", None))
+        backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None), getattr(args, "failed_at", None),
+                    getattr(args, "accounts", None))
     elif args.step in ("audit-match", "audit-alerts"):
         import audit_check
         audit_check.main(args.step, args.hours)

@@ -31,7 +31,8 @@ log = logging.getLogger("eam")
 RETRY_SECONDS = 2
 DB_ERRORS = (psycopg.Error, PoolTimeout)
 APP_KINDS = {"REPORT_LOST", "REOPEN", "SUSPEND", "RELEASE"}             # 사용자의 요청을 앱이 전달한다
-ADMIN_KINDS = {"CREATE", "SET_ROLE", "DISABLE", "ACTIVATE", "GRANT", "REVOKE"}  # lab.py (인사 시스템, 보안 담당자의 대역)
+TENANT_KINDS = {"BLOCK", "UNBLOCK"}                                       # 회사 긴급 차단. 계정이 아니라 회사를 바꾼다
+ADMIN_KINDS = {"CREATE", "SET_ROLE", "DISABLE", "ACTIVATE", "GRANT", "REVOKE"} | TENANT_KINDS  # lab.py (인사 시스템, 보안 담당자의 대역)
 
 
 def pool(prefix: str, lock_ms: int) -> ConnectionPool:
@@ -59,13 +60,14 @@ class Grant(BaseModel):
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
     change_key: str = Field(min_length=1, max_length=100)
-    kind: Literal["REPORT_LOST", "REOPEN", "SUSPEND", "RELEASE", "CREATE", "SET_ROLE", "DISABLE", "ACTIVATE", "GRANT", "REVOKE"]
-    actor_id: str = Field(min_length=1, max_length=64)      # 바꿀 계정
+    kind: Literal["REPORT_LOST", "REOPEN", "SUSPEND", "RELEASE", "CREATE", "SET_ROLE", "DISABLE", "ACTIVATE", "GRANT", "REVOKE",
+                  "BLOCK", "UNBLOCK"]
+    actor_id: str | None = Field(None, min_length=1, max_length=64)  # 바꿀 계정. 회사 차단이면 없다
     requested_by: str = Field(min_length=1, max_length=64)  # 요청한 사람
     request_id: UUID | None = None
     reason: str | None = Field(None, max_length=200)
     epoch: int | None = None         # 앱이 보고 있던 세대 번호. 원본과 다르면 옛 정보로 보낸 요청이다
-    tenant_id: str | None = Field(None, max_length=64)
+    tenant_id: str | None = Field(None, max_length=64)     # 새 계정의 회사, 또는 차단할 회사
     role: Literal["MEMBER", "OPERATOR"] | None = None
     grant: Grant | None = None
     grant_id: UUID | None = None
@@ -79,6 +81,10 @@ def decide(c: Change, caller: str, target: dict | None, requester: dict | None) 
     """요청대로 바꾼 뒤의 계정. 안 되는 요청이면 Denied. DB 를 고치지 않는다."""
     if c.kind not in (APP_KINDS if caller == "app" else ADMIN_KINDS):
         raise Denied("KIND_NOT_ALLOWED")
+    if c.kind in TENANT_KINDS:
+        return {"blocked": c.kind == "BLOCK"}  # 지금 할 수 있는지는 원본을 고치면서 확인한다 (store)
+    if not c.actor_id:
+        raise Denied("INVALID_REQUEST")
     if c.kind == "CREATE":
         if target:
             raise Denied("ALREADY_EXISTS")
@@ -131,10 +137,11 @@ def handle(c: Change, caller: str) -> dict:
             "SELECT actor_id, tenant_id, role, status, epoch FROM account WHERE actor_id = ANY(%s) ORDER BY actor_id FOR UPDATE",
             ([c.actor_id, c.requested_by],))}
         target = rows.get(c.actor_id)
-        done = db.execute("SELECT change_id, kind, actor_id, grant_id, applied_at FROM change_log WHERE change_key = %s AND result = 'ALLOW'",
+        done = db.execute("SELECT change_id, kind, actor_id, tenant_id, grant_id, applied_at FROM change_log WHERE change_key = %s AND result = 'ALLOW'",
                           (c.change_key,)).fetchone()
         after = grant_id = reason_code = None
-        if done and (done["kind"], done["actor_id"]) == (c.kind, c.actor_id):
+        tenant = c.tenant_id if c.kind in TENANT_KINDS else None
+        if done and (done["kind"], done["actor_id"], done["tenant_id"]) == (c.kind, c.actor_id, tenant):
             change_id, grant_id, applied = done["change_id"], done["grant_id"], done["applied_at"] is not None
         else:
             try:
@@ -148,20 +155,29 @@ def handle(c: Change, caller: str) -> dict:
             except psycopg.IntegrityError as e:  # 스스로 허가, 너무 긴 허가, 회사나 계정이 이미 있음 등은 DB 의 규칙이 막는다
                 after, reason_code = None, f"INVALID:{e.diag.constraint_name}"
             change_id = db.execute(
-                "INSERT INTO change_log (change_key, request_id, caller, requested_by, kind, actor_id, grant_id, reason, before, after, result, reason_code) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING change_id",
-                (c.change_key, c.request_id, caller, c.requested_by, c.kind, c.actor_id, grant_id, c.reason, target and Jsonb(target),
+                "INSERT INTO change_log (change_key, request_id, caller, requested_by, kind, actor_id, tenant_id, grant_id, reason, before, after, result, reason_code) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING change_id",
+                (c.change_key, c.request_id, caller, c.requested_by, c.kind, c.actor_id, tenant, grant_id, c.reason, target and Jsonb(target),
                  after and Jsonb(after), "DENY" if reason_code else "ALLOW", reason_code)).fetchone()["change_id"]
             applied = False
     if not reason_code and not applied:
-        applied = apply(change_id, c.actor_id, grant_id)
-    log.info(json.dumps({"change_id": str(change_id), "request_id": str(c.request_id), "caller": caller, "kind": c.kind, "actor_id": c.actor_id,
+        applied = apply(change_id, c.actor_id, tenant, grant_id)
+    log.info(json.dumps({"change_id": str(change_id), "request_id": str(c.request_id), "caller": caller, "kind": c.kind, "actor_id": c.actor_id, "tenant_id": tenant,
                          "requested_by": c.requested_by, "reason_code": reason_code, "applied": applied}))
     return {"result": "DENY" if reason_code else "ALLOW", "reason_code": reason_code, "applied": applied,
             "change_id": str(change_id), "grant_id": grant_id and str(grant_id)}
 
 
 def store(db: psycopg.Connection, c: Change, before: dict | None, after: dict) -> UUID | None:
+    if c.kind in TENANT_KINDS:
+        known = db.execute("SELECT 1 FROM account WHERE tenant_id = %s LIMIT 1", (c.tenant_id,)).fetchone()
+        if not known:
+            raise Denied("TENANT_NOT_FOUND")
+        changed = (db.execute("INSERT INTO tenant_block (tenant_id, reason) VALUES (%s, %s) ON CONFLICT DO NOTHING", (c.tenant_id, c.reason or ""))
+                   if c.kind == "BLOCK" else db.execute("DELETE FROM tenant_block WHERE tenant_id = %s", (c.tenant_id,))).rowcount
+        if not changed:
+            raise Denied("WRONG_STATE")
+        return None
     if c.kind == "GRANT":
         grant_id = uuid4()
         db.execute("INSERT INTO access_grant (grant_id, actor_id, target_tenant_id, action, resource_type, scope, doc_no, reason, granted_by, "
@@ -183,16 +199,20 @@ def store(db: psycopg.Connection, c: Change, before: dict | None, after: dict) -
 
 # ---------------------------------------------------------------- 사본에 쓰기
 
-def apply(change_id: UUID, actor_id: str, grant_id: UUID | None) -> bool:
+def apply(change_id: UUID, actor_id: str | None, tenant_id: str | None, grant_id: UUID | None) -> bool:
     """원본의 지금 값을 사본에 쓴다. 요청 내용이 아니라 지금 값을 쓰므로, 늦게 다시 써도 옛 상태로 돌아가지 않는다."""
     try:
         with copy.connection() as db:
             # 앱은 로그인을 확정하는 동안 같은 이름의 공유 잠금을 잡는다. 그 로그인이 끝난 뒤에 쓰고, 그다음 로그인은 새 상태를 본다
-            db.execute("SELECT pg_advisory_xact_lock(hashtextextended('account:' || %s, 0))", (actor_id,))
+            db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"tenant:{tenant_id}" if tenant_id else f"account:{actor_id}",))
             with master.connection() as origin:
                 account = origin.execute("SELECT actor_id, tenant_id, role, status, epoch, changed_at FROM account WHERE actor_id = %s", (actor_id,)).fetchone()
+                block = tenant_id and origin.execute("SELECT blocked_at, reason FROM tenant_block WHERE tenant_id = %s", (tenant_id,)).fetchone()
                 grant = grant_id and origin.execute("SELECT * FROM access_grant WHERE grant_id = %s", (grant_id,)).fetchone()
-            if grant:
+            if tenant_id:
+                block = block or {"blocked_at": None, "reason": None}
+                db.execute("UPDATE tenant SET blocked_at = %s, blocked_reason = %s WHERE tenant_id = %s", (block["blocked_at"], block["reason"], tenant_id))
+            elif grant:
                 columns = list(grant)
                 db.execute(f"INSERT INTO access_grant ({', '.join(columns)}) VALUES ({', '.join(f'%({c})s' for c in columns)}) "
                            "ON CONFLICT (grant_id) DO UPDATE SET revoked_at = EXCLUDED.revoked_at", grant)
@@ -212,10 +232,10 @@ def retry_forever(stop: threading.Event) -> None:
     while not stop.wait(RETRY_SECONDS):
         try:
             with master.connection() as db:
-                waiting = db.execute("SELECT change_id, actor_id, grant_id FROM change_log WHERE result = 'ALLOW' AND applied_at IS NULL "
+                waiting = db.execute("SELECT change_id, actor_id, tenant_id, grant_id FROM change_log WHERE result = 'ALLOW' AND applied_at IS NULL "
                                      "AND at < now() - interval '1 second' ORDER BY at LIMIT 100").fetchall()
             for w in waiting:
-                if apply(w["change_id"], w["actor_id"], w["grant_id"]):
+                if apply(w["change_id"], w["actor_id"], w["tenant_id"], w["grant_id"]):
                     log.info("applied later: change_id=%s", w["change_id"])
         except DB_ERRORS as e:
             log.error("cannot read pending changes: %s", type(e).__name__)

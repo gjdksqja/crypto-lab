@@ -28,7 +28,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 
 ```text
 C:\dev\crypto-lab
-├─ compose.yaml                     # 컨테이너 9개 정의 (openbao, postgres, app-a, app-b, relay, relay-door, eam, eam-db, state-copy)
+├─ compose.yaml                     # 컨테이너 8개 정의 (openbao, postgres, app-a, app-b, relay, relay-door, eam, eam-db)
 ├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
@@ -37,7 +37,6 @@ C:\dev\crypto-lab
 │     ├─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
 │     └─ backup.hcl                 # 백업 정책: 스냅샷만
 ├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(DB 계정 권한). lab.py migrate가 실행. restore-open.sql은 복원 뒤 권한 정리
-├─ infra/state-copy/                # 최신 계정 상태를 5초마다 DB 밖에 적어 두는 작은 작업
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
 ├─ scripts/otp_phone.py             # 휴대폰의 구글 OTP 앱에 등록하는 창 (.venv 의 python 으로 실행)
 ├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
@@ -84,7 +83,6 @@ C:\dev\crypto-lab
 └─ reference/                       # 기준 문서 원본 (수정하지 않음)
 
 C:\dev\crypto-lab-secrets            # ⚠ 저장소 밖: unseal 키, root/관리자/앱/백업 토큰, API 키, DB 비밀번호, 백업을 푸는 개인키
-C:\dev\crypto-lab-state              # 저장소 밖: 최신 계정 상태 사본 (비밀 아님, DESIGN.md 22.3절)
 C:\dev\crypto-lab-backups            # 저장소 밖: 암호화한 백업. 비밀 폴더가 없으면 풀 수 없다
 ```
 
@@ -136,6 +134,12 @@ python scripts/lab.py tokens
 ```
 ```powershell
 python scripts/lab.py token-rotate app
+```
+
+계정 DB만 백업 (몇 초, 자주):
+
+```powershell
+python scripts/lab.py backup-accounts
 ```
 
 백업, 별도 환경에 복원, 권한을 정리하고 열기, 복원 환경 삭제 (원본은 계속 돈다):

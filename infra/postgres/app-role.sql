@@ -52,11 +52,4 @@ GRANT USAGE ON SCHEMA public TO lab_eam;
 GRANT SELECT, INSERT, UPDATE ON account_auth TO lab_eam;
 GRANT SELECT (actor_id, role), UPDATE (role) ON app_user TO lab_eam;
 GRANT SELECT, INSERT, UPDATE (revoked_at) ON access_grant TO lab_eam;
-
--- 계정 상태 사본 전용 계정 lab_state (DESIGN.md 22.3절). 필요한 칸만 읽는다. 비밀 값과 문서는 볼 수 없다. 계정 상태와 역할은 EAM DB 에서 읽는다
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_state;
-GRANT CONNECT ON DATABASE cryptolab TO lab_state;
-GRANT USAGE ON SCHEMA public TO lab_state;
-GRANT SELECT (actor_id, status, credential_id) ON otp_credential TO lab_state;
-GRANT SELECT (actor_id, recovery_id, reported_at) ON account_recovery TO lab_state;
-GRANT SELECT (tenant_id, blocked_at, blocked_reason) ON tenant TO lab_state;
+GRANT SELECT (tenant_id, blocked_at, blocked_reason), UPDATE (blocked_at, blocked_reason) ON tenant TO lab_eam;

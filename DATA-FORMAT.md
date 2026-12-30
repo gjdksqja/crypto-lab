@@ -162,9 +162,10 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 |---|---|
 | `account` | 계정의 원본: 회사, 역할, 상태, 세대 번호 |
 | `access_grant` | 예외 허가의 원본. 칸은 업무 DB의 사본과 같다 |
+| `tenant_block` | 긴급 차단한 회사와 사유. 풀면 행이 없어진다 |
 | `change_log` | 변경 요청 기록. 거부한 것도 남는다. 추가만 할 수 있고, 고칠 수 있는 칸은 `applied_at`뿐이다 |
 
-`change_log`의 칸: `change_key`(같은 요청을 한 번만 처리하기 위한 번호), `request_id`(앱의 `audit_event`와 같은 값), `caller`(`app` 또는 `admin`), `requested_by`, `kind`(`REPORT_LOST`, `REOPEN`, `SUSPEND`, `RELEASE`, `CREATE`, `SET_ROLE`, `DISABLE`, `ACTIVATE`, `GRANT`, `REVOKE`), `actor_id`, `reason`, `before`, `after`, `result`, `reason_code`, `applied_at`(업무 DB에 반영한 시각. 허용했는데 비어 있으면 아직 반영되지 않은 것).
+`change_log`의 칸: `change_key`(같은 요청을 한 번만 처리하기 위한 번호), `request_id`(앱의 `audit_event`와 같은 값), `caller`(`app` 또는 `admin`), `requested_by`, `kind`(`REPORT_LOST`, `REOPEN`, `SUSPEND`, `RELEASE`, `CREATE`, `SET_ROLE`, `DISABLE`, `ACTIVATE`, `GRANT`, `REVOKE`, 회사 차단인 `BLOCK`, `UNBLOCK`, 복원한 뒤 정리인 `RESTORE`), `actor_id`, `tenant_id`(회사 차단이면 그 회사), `reason`, `before`, `after`, `result`, `reason_code`, `applied_at`(업무 DB에 반영한 시각. 허용했는데 비어 있으면 아직 반영되지 않은 것).
 
 EAM에 보내는 요청과 답:
 
@@ -379,7 +380,6 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `backup-public.pem`, `backup-private.pem` | 백업 파일을 잠그는 공개키(비밀 아님)와 푸는 개인키 | scripts/backup.py |
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
 | `reencrypt-db.env` | 재암호화 전용 DB 계정 `lab_reencrypt` | compose (reencrypt) |
-| `state-db.env` | 계정 상태만 읽는 DB 계정 `lab_state` | compose (state-copy) |
 | `eam-db.env` | 계정 DB 관리자 | compose (eam-db), `lab.py` |
 | `eam.env` | EAM 서비스가 두 DB에 접속하는 계정, 부르는 쪽 키의 해시 | compose (eam) |
 | `eam-app.env`, `eam-admin-key.json` | EAM에 요청할 때 쓰는 키. 앱용과 `lab.py`용이 다르다 | compose (app-a, app-b), `lab.py` |
@@ -398,10 +398,6 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `db.dump.cms` | `pg_dump -Fc` 결과를 CMS(AES-256-GCM, RSA-3072 공개키)로 암호화 |
 | `openbao.snap.cms` | OpenBao Raft 스냅샷을 같은 방식으로 암호화 |
 | `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 감사 기록 최소 건수, 회사별 필요한 KEK 버전, 파일 SHA-256 |
-
-### 계정 상태 사본 (`C:\dev\crypto-lab-state\accounts.json`)
-
-5초마다 통째로 바뀐다. 비밀 값은 없다. `format`(1), `as_of`(읽은 시각), `blocked`(차단 중인 회사와 이유), `accounts`(계정마다 `status`, `epoch`, `role`, `credential_id`, `recovery_id`). DESIGN.md 22.3절.
 
 ## 8. 증거 파일 (`results/session1/`)
 

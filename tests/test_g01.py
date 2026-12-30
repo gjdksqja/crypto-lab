@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import time
 import urllib.error
+import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +24,7 @@ import lab
 from conftest import RUN_ID, open_without_cleanup
 from idp import audit_rows, call, confirm, enroll, enter, fresh_code, id_token, identify, login, now_step, reset_account, secret_of, totp
 from test_c01 import answer, approve, report, ticket
+from test_e01 import as_app
 
 OLD_POLICY = "lab-g-old"  # 백업 뒤에 지우는 정책
 OK = (200, None)
@@ -78,6 +82,11 @@ def token_use(name: str, token: str, addr: str) -> int:
     return lab.http(method, f"{addr}/v1/{path}", body, token=token)[0]
 
 
+def suspend(actor: str, kind: str = "SUSPEND") -> str:
+    """원본에서 oscar 가 정지하거나 푼다. 앱의 키로 EAM 에 바로 보낸다."""
+    return as_app(kind=kind, actor_id=actor, requested_by="oscar", reason="G 시험", change_key=f"g-{kind}-{uuid.uuid4()}")[1]["result"]
+
+
 def sweep_original() -> None:
     """원본을 시험 전으로 되돌린다. 앞선 실행이 중간에 멈췄어도 부를 수 있다."""
     for actor in ("olga", "oscar", "alice", "amy"):
@@ -124,11 +133,13 @@ def g(tmp_path_factory):
         assert call("POST", "/route-T1/auth/logout", cookie=s.cookies["alice"]).status == 204
         assert lab.disable_account("amy") and lab.revoke_access(s.grant) and lab.block_tenant("tenant-c", "G01 시험")
         lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER")
+        # 정지됐다가 풀린 사람: 세대 번호는 올랐지만 휴대폰은 그대로다. 복원한 뒤에도 쓰던 휴대폰으로 들어와야 한다
+        assert [suspend("alice", kind) for kind in ("SUSPEND", "RELEASE")] == ["ALLOW"] * 2
         lab.http("DELETE", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}", token=root)
         for token in extra.values():
             lab.revoke_token(token)
         s.s1 = original_access(s)
-        s.changed_at = datetime.now(timezone.utc)
+        s.reported_request = reported.request_id
         s.hidden += [t, code, *(base64.b32encode(p).decode() for p in (*s.phones.values(), s.new_phone)),
                      *(c.split("=", 1)[1] for c in s.cookies.values()), *extra.values(), root]
         s.original = (backup.db_state(), backup.kek_versions())
@@ -218,33 +229,42 @@ def test_g02_hold(evidence, g, tmp_path):
 
     unverified = refused()
     g.result = backup.compare(g.done["manifest"])  # 결과의 확인은 G01 에서 한다
-    state = json.loads(lab.STATE_FILE.read_text(encoding="utf-8"))
+    now = datetime.now(timezone.utc)
+    fresh = backup.backup_accounts(tmp_path)
 
-    def saved(name: str, text: str):
+    def broken(name: str, change) -> Path:
         path = tmp_path / name
-        path.write_text(text, encoding="utf-8")
+        shutil.copytree(fresh, path)
+        change(path)
         return path
 
-    def at(when: datetime) -> str:
-        return json.dumps(state | {"as_of": when.isoformat()})
+    def dated(when: datetime):
+        def change(path: Path) -> None:
+            manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+            (path / "manifest.json").write_text(json.dumps(manifest | {"created_at": when.isoformat()}), encoding="utf-8")
+        return change
 
-    now = datetime.now(timezone.utc)
-    no_epoch = json.loads(json.dumps(state))
-    del no_epoch["accounts"]["olga"]["epoch"]
+    lab.compose("stop", "eam-db", capture=True)  # 원본의 계정 DB 까지 멈춘 상황
+    try:
+        gone = refused()
+    finally:
+        lab.compose("start", "eam-db", capture=True)
+        lab.compose("up", "-d", "--wait", "eam-db", capture=True)
+    made = datetime.fromisoformat(g.done["manifest"]["created_at"])
     cases = {
         "문서 확인 전": unverified,
-        "사본 없음": refused(state_file=tmp_path / "none.json"),
-        "쓰다 만 사본": refused(state_file=saved("half.json", json.dumps(state)[:200])),
-        "칸이 빠진 사본": refused(state_file=saved("bad.json", json.dumps(no_epoch))),
-        "장애보다 2분 오래된 사본": refused(state_file=saved("old.json", at(now - timedelta(minutes=2)))),
-        "백업보다 오래된 사본": refused(state_file=saved("older.json", at(now - timedelta(hours=1))), failed_at=now - timedelta(hours=1)),
-        "미래의 사본": refused(state_file=saved("future.json", at(now + timedelta(hours=1)))),
+        "계정 DB 에 접속할 수 없음": gone,
+        "내용이 바뀐 계정 백업": refused(accounts=broken("bad", lambda p: (p / backup.EAM_FILE).write_bytes(b"x"))),
+        "계정 DB 가 없는 백업": refused(accounts=broken("none", lambda p: (p / "manifest.json").write_text(json.dumps({"format": 1, "files": {}})))),
+        "장애보다 11분 오래된 계정 백업": refused(accounts=fresh, failed_at=now + timedelta(minutes=11)),
+        "업무 백업보다 오래된 계정 백업": refused(accounts=broken("older", dated(made - timedelta(seconds=1))), failed_at=made),
+        "미래의 계정 백업": refused(accounts=broken("future", dated(now + timedelta(hours=1)))),
     }
     still = answer(with_key("alice", by_doc(DOC_A)))
     evidence.step("열기 거부", reasons=cases, still=still)
-    assert "확인 전" in cases["문서 확인 전"] and "없습니다" in cases["사본 없음"]
-    assert all("읽을 수 없습니다" in cases[k] for k in ("쓰다 만 사본", "칸이 빠진 사본"))
-    assert all("시각이 맞지 않습니다" in cases[k] for k in ("장애보다 2분 오래된 사본", "백업보다 오래된 사본", "미래의 사본"))
+    assert "확인 전" in cases["문서 확인 전"] and "접속할 수 없습니다" in cases["계정 DB 에 접속할 수 없음"]
+    assert "목록과 다릅니다" in cases["내용이 바뀐 계정 백업"] and "없습니다" in cases["계정 DB 가 없는 백업"]
+    assert all("시각이 맞지 않습니다" in cases[k] for k in ("장애보다 11분 오래된 계정 백업", "업무 백업보다 오래된 계정 백업", "미래의 계정 백업"))
     assert still == (503, "SERVICE_HOLD")
 
 
@@ -281,13 +301,13 @@ def test_g03_reconcile(evidence, g):
     spent, code, used_step = id_token("alice"), fresh_code("alice"), now_step()
     entered = enter(identify(spent).body["ticket"], code)
     assert entered.status == 200
-    lab.wait_for("계정 상태 사본", lambda: datetime.fromisoformat(json.loads(lab.STATE_FILE.read_text(encoding="utf-8"))["as_of"]) > g.changed_at, timeout=30)
     started = time.monotonic()
     g.opened = backup.open_restored()
     g.open_step = now_step()
     evidence.step("정리하고 열기", seconds=round(time.monotonic() - started, 1), **g.opened)
     assert g.opened["accounts"] == dict.fromkeys(lab.USERS, "ACTIVE") | {"olga": "RECOVERING", "amy": "DISABLED"}
     assert list(g.opened["recoveries"]) == ["olga"] and g.opened["roles_changed"] == 1 and g.opened["accounts_not_in_backup"] == []
+    assert "alice" in g.opened["phone_kept"] and "olga" not in g.opened["phone_kept"]  # 둘 다 세대 번호가 올랐지만 이유가 다르다
 
     time.sleep(1.1)  # 본인확인 결과의 발급 시각은 초 단위라서, 연 시각과 같은 초에 만든 것은 거부된다
     replay = answer(restored("POST", "/auth/login", {"id_token": spent}))
@@ -318,6 +338,7 @@ def test_g04_normal_users(evidence, g):
     boss, alice = (otp(identified(a), totp(idp._phones[a] if a == "alice" else g.phones[a], step)) for a in ("oscar", "alice"))
     listed = restored("GET", "/api/recoveries", cookie=boss.cookie).body
     recovery = g.opened["recoveries"]["olga"]
+    g.alice_phone = idp._phones["alice"]
     evidence.step("쓰던 휴대폰으로 로그인", oscar=answer(boss), alice=answer(alice), listed=[[r["actor_id"], r["status"]] for r in listed])
     assert answer(boss) == answer(alice) == OK and [r["recovery_id"] for r in listed] == [recovery]
 
@@ -354,7 +375,8 @@ def test_g05_audit_chain(evidence, g):
     def brief(e: dict) -> list:
         return [e["action"], e["actor_id"], e["result"]]
 
-    state = json.loads(lab.STATE_FILE.read_text(encoding="utf-8"))["accounts"]["olga"]
+    eam = [json.loads(x) for x in lab.psql("SELECT row_to_json(c) FROM change_log c WHERE actor_id = 'olga' AND result = 'ALLOW' ORDER BY at DESC LIMIT 4;",
+                                           backup.RESTORE, service="eam-db").splitlines()][::-1]
     cleaned = [json.loads(x) for x in lab.psql("SELECT row_to_json(e) FROM audit_event e WHERE action = 'restore.account';",
                                                backup.RESTORE, user="lab_audit").splitlines()]
     olga = [e for e in cleaned if e["target_id"] == "olga"]
@@ -362,18 +384,20 @@ def test_g05_audit_chain(evidence, g):
     after = [e for r in (g.returned.approved, g.returned.confirmed) for e in restored_audit(r.request_id) if e["target_id"] == recovery]
     entered = [e for e in restored_audit(g.returned.login.request_id) if e["action"] == "auth.login"]
     evidence.step("원본", chain=[brief(e) for e in g.original_chain])
-    evidence.step("사본과 정리", state_has_same_report=state["recovery_id"] == g.recovery, accounts=len(cleaned),
+    evidence.step("계정 DB 의 기록 (원본의 신고 → 정리 → 복원 뒤의 재등록)", kinds=[e["kind"] for e in eam], same_report=eam[0]["request_id"] == g.reported_request)
+    evidence.step("정리", accounts=len(cleaned),
                   olga=[{k: e["detail"][k] for k in ("before", "after")} for e in olga])
     evidence.step("복원 뒤", chain=[brief(e) for e in (*after, *entered)])
     assert [e["action"] for e in g.original_chain] == ["recovery.report", "recovery.approve", "auth.otp.confirm"]
-    assert state["recovery_id"] == g.recovery and sorted(e["target_id"] for e in cleaned) == sorted(lab.USERS)
-    assert len(olga) == 1 and (olga[0]["detail"]["source_recovery_id"], olga[0]["detail"]["recovery_id"]) == (g.recovery, recovery)
+    assert [e["kind"] for e in eam] == ["REPORT_LOST", "REOPEN", "RESTORE", "REOPEN"] and eam[0]["request_id"] == g.reported_request
+    assert sorted(e["target_id"] for e in cleaned) == sorted(lab.USERS)
+    assert len(olga) == 1 and (olga[0]["detail"]["source_request_id"], olga[0]["detail"]["recovery_id"]) == (g.reported_request, recovery)
     assert [e["action"] for e in after] == ["recovery.approve", "auth.otp.confirm"] and [brief(e) for e in entered] == [["auth.login", "olga", "ALLOW"]]
 
     texts = {
         "복원본 감사 기록": lab.psql("SELECT x::text FROM audit_event x WHERE at > now() - interval '30 minutes';", backup.RESTORE, user="lab_audit"),
         "복원한 앱 로그": lab.compose("logs", "--no-log-prefix", "app-a", project=backup.RESTORE, capture=True).stdout,
-        "계정 상태 사본": lab.STATE_FILE.read_text(encoding="utf-8"),
+        "계정 DB 의 요청 기록": lab.psql("SELECT c::text FROM change_log c;", backup.RESTORE, service="eam-db"),
         "이 시험의 증거": "".join(p.read_text(encoding="utf-8") for p in lab.RESULTS.glob("G0*.json")) + (lab.RESULTS / "TOK-03.json").read_text(encoding="utf-8"),
     }
     hidden = [*g.hidden, *TEXT.values(), *(k["api_key"] for k in lab.api_keys().values())]
@@ -386,29 +410,33 @@ def test_g05_audit_chain(evidence, g):
     assert same
 
 
-@pytest.mark.scenario("E05", "최신 상태에서 정지된 계정은 복원해도 정지된 채로 열리고, 복원 환경의 EAM 으로 푼다")
-def test_e05_suspended_stays_suspended(evidence, g, tmp_path):
-    """복원 환경에서만 한다. 다시 막아 두고, alice 가 정지된 것으로 바꾼 사본으로 연다."""
-    lab.psql("UPDATE service_state SET hold = true, verified = 'complete';", backup.RESTORE)
-    state = json.loads(lab.STATE_FILE.read_text(encoding="utf-8"))
-    state["accounts"]["alice"]["status"] = "SUSPENDED"
-    path = tmp_path / "accounts.json"
-    path.write_text(json.dumps(state), encoding="utf-8")
-    opened, opened_step = backup.open_restored(state_file=path), now_step()
+@pytest.mark.scenario("E05", "계정 DB 까지 잃으면 계정 백업으로 열고, 정지된 계정은 정지된 채로 열린다")
+def test_e05_accounts_from_backup(evidence, g, tmp_path):
+    """원본에서 alice 를 정지하고 계정 DB 만 백업한다. 복원 환경은 세대 번호를 원본과 같게 되돌려 다시 막아 둔다."""
+    epochs = lab.psql("SELECT string_agg(format('(%L, %s)', actor_id, epoch), ', ') FROM account_auth;")
+    lab.psql(f"UPDATE account_auth a SET epoch = v.epoch FROM (VALUES {epochs}) AS v(actor_id, epoch) WHERE a.actor_id = v.actor_id; "
+             "UPDATE service_state SET hold = true, verified = 'complete';", backup.RESTORE)
+    try:
+        assert suspend("alice") == "ALLOW"
+        saved = backup.backup_accounts(tmp_path)
+        lab.compose("stop", "eam-db", capture=True)  # 원본의 계정 DB 를 읽지 않는다는 것을 확인하려고 멈춘다
+        opened, opened_step = backup.open_restored(accounts=saved), now_step()
+    finally:
+        lab.compose("start", "eam-db", capture=True)
+        lab.compose("up", "-d", "--wait", "eam-db", capture=True)
+        reset_account("alice")
     time.sleep(1.1)
-    alice_otp = "SELECT status FROM otp_credential WHERE actor_id = 'alice' AND status <> 'REVOKED';"
-    closed = {"API 키": answer(with_key("alice", by_doc(DOC_A))), "로그인": answer(otp(identified("alice"), totp(idp._phones["alice"]))),
-              "휴대폰 등록": lab.psql(alice_otp, backup.RESTORE)}
-    evidence.step("정지된 계정", opened=opened["accounts"]["alice"], results=closed)
-    assert opened["accounts"]["alice"] == "SUSPENDED" and opened["accounts"]["oscar"] == "ACTIVE"
-    assert closed == {"API 키": (403, "ACCOUNT_SUSPENDED"), "로그인": (403, "ACCOUNT_SUSPENDED"), "휴대폰 등록": "ACTIVE"}
+    phone = g.alice_phone
+    closed = {"API 키": answer(with_key("alice", by_doc(DOC_A))), "로그인": answer(otp(identified("alice"), totp(phone)))}
+    evidence.step("정지된 계정", opened=opened["accounts"]["alice"], results=closed, phone_kept="alice" in opened["phone_kept"])
+    assert opened["accounts"]["alice"] == "SUSPENDED" and opened["accounts"]["oscar"] == "ACTIVE" and "alice" in opened["phone_kept"]
+    assert closed == {"API 키": (403, "ACCOUNT_SUSPENDED"), "로그인": (403, "ACCOUNT_SUSPENDED")}
 
     boss = otp(identified("oscar"), totp(g.phones["oscar"], wait_step(opened_step)))
     released = restored("POST", "/api/accounts/alice/release", {"reason": "E05 시험"}, cookie=boss.cookie)
-    alice = otp(identified("alice"), totp(idp._phones["alice"], now_step()))
+    alice = otp(identified("alice"), totp(phone, now_step()))
     logged = lab.psql(f"SELECT kind, requested_by, result, applied_at IS NOT NULL FROM change_log WHERE request_id = '{released.request_id}';",
                       backup.RESTORE, service="eam-db")
-    evidence.step("다른 운영자가 해제", release=answer(released), login=answer(alice), eam_log=logged,
-                  own_document=answer(restored("GET", by_doc(DOC_A), cookie=alice.cookie)))
-    assert released.body == {"applied": True} and answer(alice) == OK and logged == "RELEASE|oscar|ALLOW|t"
-    assert answer(restored("GET", by_doc(DOC_A), cookie=alice.cookie)) == OK
+    own = answer(restored("GET", by_doc(DOC_A), cookie=alice.cookie))
+    evidence.step("다른 운영자가 해제", release=answer(released), login=answer(alice), eam_log=logged, own_document=own)
+    assert released.body == {"applied": True} and answer(alice) == own == OK and logged == "RELEASE|oscar|ALLOW|t"

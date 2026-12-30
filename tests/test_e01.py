@@ -155,6 +155,15 @@ def test_e02_suspend_and_release(evidence):
                      ["account.release", OTHER_BOSS, TARGET, "RELEASE", OTHER_BOSS, TARGET, "SUSPENDED", "ACTIVE", why]]
     assert denied == ["SELF_NOT_ALLOWED", "ACCOUNT_NOT_FOUND"]
 
+    assert lab.create_record("carol", "E02 가상 문서", doc_no=doc)[0] == 201
+    carol = {"Authorization": f"Bearer {lab.api_keys()['carol']['api_key']}"}
+    assert lab.block_tenant("tenant-c", "E02 시험") and not lab.block_tenant("tenant-c", "두 번째")
+    blocked = answer(call("GET", f"/api/records/by-doc-no/{doc}", headers=carol, base=lab.APP_A))
+    assert lab.unblock_tenant("tenant-c") and not lab.unblock_tenant("tenant-c")
+    logged = [(x["kind"], x["result"]) for x in changes("tenant_id = 'tenant-c'")[-4:]]
+    evidence.step("회사 긴급 차단도 EAM 을 거침", blocked=blocked, logged=logged)
+    assert blocked == (403, "TENANT_BLOCKED") and logged == [("BLOCK", "ALLOW"), ("BLOCK", "DENY"), ("UNBLOCK", "ALLOW"), ("UNBLOCK", "DENY")]
+
     hidden = [t, *(c.split("=", 1)[1] for c in (boss, other, member, old, fresh)), *(k["api_key"] for k in lab.api_keys().values()),
               lab.read_env(lab.EAM_APP_ENV)["LAB_EAM_KEY"], json.loads(lab.EAM_ADMIN_FILE.read_text(encoding="utf-8"))["key"]]
     texts = {"EAM 기록": lab.psql("SELECT c::text FROM change_log c;", service="eam-db"), "EAM 로그": "\n".join(server_log("eam")) + lab.compose("logs", "eam", capture=True).stdout,

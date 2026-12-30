@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS access_grant (
         + CASE scope WHEN 'ALL' THEN interval '24 hours' ELSE interval '30 days' END)
 );
 
+-- 긴급 차단한 회사. 풀면 행을 지운다. 언제 누가 막고 풀었는지는 change_log 에 남는다
+CREATE TABLE IF NOT EXISTS tenant_block (
+    tenant_id   TEXT PRIMARY KEY,
+    reason      TEXT NOT NULL CHECK (btrim(reason) <> ''),
+    blocked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- 변경 요청 기록. 거부한 것도 남긴다. 비밀 값은 넣지 않는다
 CREATE TABLE IF NOT EXISTS change_log (
     change_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -39,7 +46,7 @@ CREATE TABLE IF NOT EXISTS change_log (
     caller        TEXT NOT NULL,              -- 어느 프로그램이 보냈나: app, admin
     requested_by  TEXT NOT NULL,              -- 누가 요청했나
     kind          TEXT NOT NULL,
-    actor_id      TEXT NOT NULL,              -- 누구의 계정인가
+    actor_id      TEXT,                       -- 누구의 계정인가. 회사 차단이면 비어 있다
     grant_id      UUID,
     reason        TEXT,
     before        JSONB,
@@ -48,6 +55,8 @@ CREATE TABLE IF NOT EXISTS change_log (
     reason_code   TEXT,
     applied_at    TIMESTAMPTZ                 -- 업무 DB 의 사본에 쓴 시각. 허용했는데 비어 있으면 아직 반영되지 않은 것이다
 );
+ALTER TABLE change_log ALTER COLUMN actor_id DROP NOT NULL;
+ALTER TABLE change_log ADD COLUMN IF NOT EXISTS tenant_id TEXT;  -- 회사 차단이면 그 회사
 CREATE UNIQUE INDEX IF NOT EXISTS change_once ON change_log (change_key) WHERE result = 'ALLOW';
 CREATE INDEX IF NOT EXISTS change_pending ON change_log (at) WHERE result = 'ALLOW' AND applied_at IS NULL;
 CREATE INDEX IF NOT EXISTS change_actor ON change_log (actor_id, at);
@@ -55,10 +64,10 @@ CREATE INDEX IF NOT EXISTS change_actor ON change_log (actor_id, at);
 -- 권한. 서비스 계정은 기록을 추가할 수만 있고, 고칠 수 있는 칸은 applied_at 뿐이다. 계정이나 기록을 지울 수 없다
 REVOKE ALL ON DATABASE eam FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, eam_service, lab_state;
-GRANT CONNECT ON DATABASE eam TO eam_service, lab_state;
-GRANT USAGE ON SCHEMA public TO eam_service, lab_state;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, eam_service;
+GRANT CONNECT ON DATABASE eam TO eam_service;
+GRANT USAGE ON SCHEMA public TO eam_service;
 GRANT SELECT, INSERT, UPDATE ON account TO eam_service;
 GRANT SELECT, INSERT, UPDATE (revoked_at) ON access_grant TO eam_service;
 GRANT SELECT, INSERT, UPDATE (applied_at) ON change_log TO eam_service;
-GRANT SELECT (actor_id, role, status, epoch) ON account TO lab_state;  -- 상태 사본 (22.3절)
+GRANT SELECT, INSERT, DELETE ON tenant_block TO eam_service;

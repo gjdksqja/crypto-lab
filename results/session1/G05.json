@@ -1,7 +1,7 @@
 {
   "scenario_id": "G05",
   "title": "원본의 신고부터 복원 뒤의 로그인까지 감사 기록이 이어진다",
-  "started_at": "2026-12-30T17:07:01.780662+00:00",
+  "started_at": "2026-12-30T17:22:31.723450+00:00",
   "steps": [
     {
       "step": "원본",
@@ -24,8 +24,17 @@
       ]
     },
     {
-      "step": "사본과 정리",
-      "state_has_same_report": true,
+      "step": "계정 DB 의 기록 (원본의 신고 → 정리 → 복원 뒤의 재등록)",
+      "kinds": [
+        "REPORT_LOST",
+        "REOPEN",
+        "RESTORE",
+        "REOPEN"
+      ],
+      "same_report": true
+    },
+    {
+      "step": "정리",
       "accounts": 7,
       "olga": [
         {
@@ -60,7 +69,7 @@
       "found": {
         "복원본 감사 기록": 0,
         "복원한 앱 로그": 0,
-        "계정 상태 사본": 0,
+        "계정 DB 의 요청 기록": 0,
         "이 시험의 증거": 0
       },
       "log_has_requests": true
@@ -70,5 +79,5 @@
       "unchanged": true
     }
   ],
-  "finished_at": "2026-12-30T17:07:03.628239+00:00"
+  "finished_at": "2026-12-30T17:22:34.024173+00:00"
 }

@@ -12,9 +12,6 @@ services:
   eam:
     ports: !reset []
 
-  # 복원본의 옛 상태가 최신 사본을 덮어쓰면 안 되므로 여기서는 실수로도 뜨지 않게 한다
-  state-copy: !reset null
-
   # PC 에서 복원 환경으로 들어가는 문. 받은 연결을 정해진 두 곳으로 전달만 한다
   door:
     image: openbao/openbao:2.7.3
