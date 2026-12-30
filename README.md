@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료. 8회차(통합 복구) 완료. 계정 서비스(EAM) 분리 1단계 완료 → [TESTS.md](TESTS.md)
+상태(2026-12-31): V1(1~4회차)과 V2의 5~8회차, 계정 서비스(EAM) 분리 1단계 완료. 전체 시험 88건 통과. V2에 남은 것은 복원한 환경으로 실제 전환 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -9,11 +9,23 @@
 ## 구성
 
 ```text
-pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Token──▶  OpenBao :8200 (Transit, Raft)
-                                 ├────────JDBC────────▶  PostgreSQL (업무 DB, PC에는 포트를 열지 않음)
-                                 │                            ▲ 계정 사본에 반영
-                                 └── 계정 변경 요청 ──▶  EAM (FastAPI) ──▶ PostgreSQL (계정 DB, 원본)
+사용자
+  │
+  ▼
+중계 서버 [Spring Boot]
+  │
+  ▼
+앱 A, B [Spring Boot] ──┬──▶ OpenBao          회사별 KEK로 데이터 키를 풀어 줌
+                        ├──▶ 업무 DB          문서를 읽고 씀. 계정 정보 일부는 읽기만
+                        └──▶ EAM [FastAPI]    계정을 바꿀 때만 HTTP로 요청
+                               ├──▶ 계정 DB   원본을 고치고 요청을 기록
+                               └──▶ 업무 DB   바뀐 계정 정보를 반영
+
+백업   OpenBao + 업무 DB + 계정 DB ──▶ 암호화해서 Docker 밖에 보관
+복원   백업 ──▶ 분리된 환경 ──▶ 계정 DB의 최신 계정과 맞춘 뒤에만 열림
 ```
+
+시험은 PC의 pytest가 중계 서버(8090)나 앱(8081, 8082)으로 요청을 보낸다. 두 DB는 PC에 포트를 열지 않는다.
 
 | 구성 요소 | 버전 |
 |---|---|
@@ -176,8 +188,13 @@ python scripts/lab.py backup
 python scripts/lab.py restore
 ```
 ```powershell
+python scripts/lab.py restore-open
+```
+```powershell
 python scripts/lab.py restore-down
 ```
+
+`restore-open`은 살아 있는 계정 DB에서 최신 계정을 가져와 맞춘 뒤에 연다. 계정 DB도 잃었으면 `restore-open --accounts <계정 백업>`으로 지정한다. 장애보다 10분 넘게 오래된 계정 백업으로는 열리지 않는다.
 
 `restore`는 원본을 켜 둔 채 별도 환경(앱 `127.0.0.1:8181`, 읽기만 가능)에 복원하고 원본과 비교한 결과를 보여 준다. 원본을 덮어쓰지 않는다. `restore-down`은 그 복원 환경만 지운다. 설계는 DESIGN.md 15절.
 

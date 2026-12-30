@@ -1,6 +1,6 @@
-# DATA-FORMAT.md — 데이터 형태 정리 (1회차 구현 기준)
+# DATA-FORMAT.md — 데이터 형태 정리
 
-상태: `구현` | 기준 시점: 2026-12-06 | 예시 값은 실제 로컬 DB에서 가져온 비민감 값(일부 생략)
+상태: `구현` | 기준 시점: 2026-12-31 (예시 값은 2026-12-06) | 예시 값은 실제 로컬 DB에서 가져온 비민감 값(일부 생략)
 
 ---
 
@@ -9,10 +9,12 @@
 | 데이터 | 형태 | 위치 | 비고 |
 |---|---|---|---|
 | KEK (회사별 Transit 키) | AES-256-GCM 키, 버전 있음 | **OpenBao 안에만** | 앱·DB로 나오지 않음. export 불가 |
-| 평문 DEK | 32바이트 | **앱 메모리에만**, 요청 동안 | 요청이 끝나면 0으로 지움. DB·로그에 없음 |
+| 평문 DEK | 32바이트 | **앱 메모리에만**, 캐시에 최대 1시간 | 1분마다 KMS 권한을 확인하고, 거부되면 지움. DB·로그에 없음 |
 | wrapped DEK | `vault:v1:...` 문자열 | DB `dek.wrapped_dek` | KEK로 감싼 DEK. OpenBao가 있어야 풀 수 있음 |
 | 업무 원문 | UTF-8 문자열 | 요청·응답 본문에만 | DB에는 암호문만 |
 | 암호문 | `nonce`(12B) + `ct`(암호문‖tag 16B) | DB `record` | |
+| 계정의 상태, 역할, 예외 허가 | 표 | **원본은 계정 DB**, 업무 DB에는 일부만 | 앱은 읽기만. EAM만 고침 |
+| 계정 변경 요청 기록 | 표 | 계정 DB `change_log` | 거부한 요청도 남음 |
 | API 키 원문 | 랜덤 문자열 | `C:\dev\crypto-lab-secrets\api-keys.json` | DB에는 SHA-256 해시만 |
 | OpenBao 토큰·unseal 키 | 문자열 | `C:\dev\crypto-lab-secrets\` | 저장소 밖 |
 
@@ -56,7 +58,7 @@
 
 ---
 
-## 3. DB 테이블 (`infra/postgres/schema.sql`)
+## 3. DB 테이블 (업무 DB는 `infra/postgres/schema.sql`, 계정 DB는 `infra/eam/schema.sql`)
 
 ### `tenant` — 회사와 KEK 연결
 
@@ -109,8 +111,6 @@
 | ct | BYTEA | 58바이트, `4cba3865edb8d3e4…` | 암호문 ‖ tag(마지막 16바이트) |
 | created_by | TEXT | `alice` | |
 | created_at | TIMESTAMPTZ | | |
-
-현재 건수(2026-12-06 시험 후): record 261, dek 2(회사당 1), app_user 4
 
 ### `access_grant` — 다른 회사 자료를 읽을 수 있는 예외 허가
 
@@ -396,8 +396,11 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | 파일 | 형식 |
 |---|---|
 | `db.dump.cms` | `pg_dump -Fc` 결과를 CMS(AES-256-GCM, RSA-3072 공개키)로 암호화 |
+| `eam.dump.cms` | 계정 DB의 `pg_dump -Fc` 결과를 같은 방식으로 암호화. 형식 1(2026-12-31 이전)에는 없음 |
 | `openbao.snap.cms` | OpenBao Raft 스냅샷을 같은 방식으로 암호화 |
 | `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 감사 기록 최소 건수, 회사별 필요한 KEK 버전, 파일 SHA-256 |
+
+`backup-accounts`로 만든 폴더는 이름이 `_accounts`로 끝나고 `eam.dump.cms`와 `manifest.json`만 있다.
 
 ## 8. 증거 파일 (`results/session1/`)
 
