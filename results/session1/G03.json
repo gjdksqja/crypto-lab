@@ -1,0 +1,177 @@
+{
+  "scenario_id": "G03",
+  "title": "정리하고 열면 백업 뒤에 끊은 권한은 하나도 통하지 않는다",
+  "started_at": "2026-12-30T16:11:12.227280+00:00",
+  "steps": [
+    {
+      "step": "원본",
+      "before_backup": {
+        "olga 의 세션": [
+          200,
+          null
+        ],
+        "alice 의 세션": [
+          200,
+          null
+        ],
+        "amy 의 세션": [
+          200,
+          null
+        ],
+        "alice 의 예외 허가": [
+          200,
+          null
+        ],
+        "bob 의 운영자 역할": [
+          200,
+          null
+        ],
+        "회사 C 의 문서": [
+          200,
+          null
+        ]
+      },
+      "after_revocation": {
+        "olga 의 세션": [
+          401,
+          "SESSION_REVOKED"
+        ],
+        "alice 의 세션": [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        "amy 의 세션": [
+          401,
+          "SESSION_REVOKED"
+        ],
+        "alice 의 예외 허가": [
+          403,
+          "FORBIDDEN_TENANT"
+        ],
+        "bob 의 운영자 역할": [
+          403,
+          "FORBIDDEN_ROLE"
+        ],
+        "회사 C 의 문서": [
+          403,
+          "TENANT_BLOCKED"
+        ]
+      }
+    },
+    {
+      "step": "대조: 정리하지 않고 억지로 연 상태",
+      "results": {
+        "olga 의 세션": [
+          200,
+          null
+        ],
+        "alice 의 세션": [
+          200,
+          null
+        ],
+        "amy 의 세션": [
+          200,
+          null
+        ],
+        "alice 의 예외 허가": [
+          200,
+          null
+        ],
+        "bob 의 운영자 역할": [
+          200,
+          null
+        ],
+        "회사 C 의 문서": [
+          200,
+          null
+        ],
+        "amy 의 API 키": [
+          200,
+          null
+        ],
+        "olga 의 옛 휴대폰": [
+          200,
+          null
+        ],
+        "원본에서 쓴 본인확인 결과": [
+          200,
+          null
+        ]
+      }
+    },
+    {
+      "step": "정리하고 열기",
+      "seconds": 0.7,
+      "accounts": {
+        "amy": "DISABLED",
+        "ben": "ACTIVE",
+        "bob": "ACTIVE",
+        "olga": "RECOVERING",
+        "alice": "ACTIVE",
+        "carol": "ACTIVE",
+        "oscar": "ACTIVE"
+      },
+      "recoveries": {
+        "olga": "8ca3721d-5a28-4272-90ab-575ef4d68134"
+      },
+      "roles_changed": 1,
+      "accounts_not_in_backup": [],
+      "state_as_of": "2026-12-30T16:11:11.220+00:00"
+    },
+    {
+      "step": "정리하고 연 뒤 같은 요청",
+      "results": {
+        "olga 의 세션": [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        "alice 의 세션": [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        "amy 의 세션": [
+          401,
+          "UNAUTHENTICATED"
+        ],
+        "alice 의 예외 허가": [
+          403,
+          "FORBIDDEN_TENANT"
+        ],
+        "bob 의 운영자 역할": [
+          403,
+          "FORBIDDEN_ROLE"
+        ],
+        "회사 C 의 문서": [
+          403,
+          "TENANT_BLOCKED"
+        ],
+        "amy 의 API 키": [
+          403,
+          "ACCOUNT_DISABLED"
+        ],
+        "olga 의 옛 휴대폰": [
+          403,
+          "ACCOUNT_RECOVERING"
+        ],
+        "olga 의 새 휴대폰": [
+          403,
+          "ACCOUNT_RECOVERING"
+        ],
+        "amy 의 로그인": [
+          403,
+          "ACCOUNT_DISABLED"
+        ],
+        "원본에서 쓴 본인확인 결과": [
+          401,
+          "LOGIN_TOKEN_EXPIRED"
+        ],
+        "원본에서 쓴 OTP 숫자": [
+          401,
+          "OTP_USED"
+        ]
+      },
+      "code_still_in_window": true
+    }
+  ],
+  "finished_at": "2026-12-30T16:11:16.370096+00:00"
+}

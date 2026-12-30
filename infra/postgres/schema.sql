@@ -215,6 +215,17 @@ CREATE TABLE IF NOT EXISTS notice (
     sent_at      TIMESTAMPTZ
 );
 
+-- 서비스를 열어도 되는가 (DESIGN.md 22.2절). 한 줄만 있고 앱은 조회만 한다. 복원 스크립트가 앱을 켜기 전에 hold 를 true 로 바꾼다
+CREATE TABLE IF NOT EXISTS service_state (
+    only_row   BOOLEAN PRIMARY KEY DEFAULT true CHECK (only_row),
+    hold       BOOLEAN NOT NULL,
+    reason     TEXT,
+    verified   TEXT,                          -- 복원한 문서를 확인한 결과 (complete, past 등)
+    backup_at  TIMESTAMPTZ,                   -- 복원한 백업을 받은 시각
+    opened_at  TIMESTAMPTZ                    -- 이 시각 전에 발급된 본인확인 결과는 받지 않는다
+);
+INSERT INTO service_state (hold) VALUES (false) ON CONFLICT DO NOTHING;
+
 -- 로그인 세션. Spring Session 이 정한 표 모양 그대로다 (org/springframework/session/jdbc/schema-postgresql.sql)
 CREATE TABLE IF NOT EXISTS spring_session (
     primary_id             CHAR(36) NOT NULL,

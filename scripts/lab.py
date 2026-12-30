@@ -8,6 +8,7 @@
     python scripts/lab.py block --tenant tenant-b --reason "키 유출 의심" | unblock --tenant tenant-b   # 회사 긴급 차단
     python scripts/lab.py backup                        # 키와 DB 를 한 세트로 백업
     python scripts/lab.py restore [--from <시각>] [--keys <시각>] | restore-down   # 별도 환경에 복원해 원본과 비교, 복원 환경 삭제
+    python scripts/lab.py restore-open [--failed-at <시각>]   # 끊은 권한이 되살아나지 않게 정리하고 복원 환경 열기
     python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
     python scripts/lab.py audit-match [--hours 1] | audit-alerts [--hours 24]   # 앱과 키 서버의 기록 맞춰 보기, 경보 규칙
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
@@ -32,6 +33,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,6 +74,8 @@ API_KEYS = SECRETS / "api-keys.json"
 RELAY_ENV = SECRETS / "relay.env"      # 중계 서버의 비밀 키: 중계 서버만 사용
 IDP_KEY = SECRETS / "idp-private.pem"  # 본인확인 기관(모사)의 서명 키: 시험 스크립트만 사용
 LOGIN_ENV = SECRETS / "login.env"      # 앱이 쓰는 검사용 값: 중계 서버 키의 해시, 기관의 공개 키. 비밀 아님
+STATE_DB_ENV = SECRETS / "state-db.env"  # 계정 상태만 읽는 DB 계정: state-copy 만 사용
+STATE_FILE = ROOT.parent / "crypto-lab-state" / "accounts.json"  # 최신 계정 상태 사본. 비밀 아님 (DESIGN.md 22.3절)
 BUILD_CA = SECRETS / "build-extra-ca.pem"  # 비밀 아님. 백신이 HTTPS를 검사하는 PC에서만 내용이 있다
 
 
@@ -201,10 +205,23 @@ def bootstrap() -> None:
     if not AUDIT_DB_ENV.exists():
         write_secret(AUDIT_DB_ENV, f"LAB_DB_USER=lab_audit\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
         log("audit-db.env 생성 (crypto-lab-secrets/)")
+    if not STATE_DB_ENV.exists():
+        write_secret(STATE_DB_ENV, f"LAB_DB_USER=lab_state\nLAB_DB_PASSWORD={secrets.token_urlsafe(24)}\n")
+        log("state-db.env 생성 (crypto-lab-secrets/)")
+    if not STATE_FILE.parent.exists():
+        private_folder(STATE_FILE.parent)
     if not BUILD_CA.exists():
         write_secret(BUILD_CA, "")
     if not (RELAY_ENV.exists() and IDP_KEY.exists() and LOGIN_ENV.exists()):
         login_keys()
+
+
+def private_folder(path: Path) -> None:
+    """현재 사용자, SYSTEM, 관리자 그룹만 들어갈 수 있는 폴더."""
+    path.mkdir(parents=True)
+    me = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+    subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{me}:(OI)(CI)F",
+                    "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True)
 
 
 def login_keys() -> None:
@@ -444,7 +461,7 @@ def recreate_app(name: str) -> None:
 
 def create_db_accounts(project: tuple[str, ...] = ()) -> None:
     """앱, 재암호화 작업, 감사 조회의 DB 계정. 계정은 덤프에 들어가지 않으므로 복원할 때도 부른다."""
-    for env_file in (APP_DB_ENV, REENC_DB_ENV, AUDIT_DB_ENV):
+    for env_file in (APP_DB_ENV, REENC_DB_ENV, AUDIT_DB_ENV, STATE_DB_ENV):
         account = read_env(env_file)
         role = account["LAB_DB_USER"]
         psql("\n".join([
@@ -461,11 +478,11 @@ def migrate() -> None:
     create_db_accounts()
     sql = "\n".join((PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
     psql(f"SET client_min_messages = warning;\nBEGIN;\n{sql}\nCOMMIT;")
-    log("테이블과 DB 계정(lab_app, lab_reencrypt, lab_audit) 권한 적용")
+    log("테이블과 DB 계정(lab_app, lab_reencrypt, lab_audit, lab_state) 권한 적용")
 
 
 def app() -> None:
-    compose("up", "-d", "--build", *APPS, "relay", "relay-door")
+    compose("up", "-d", "--build", *APPS, "relay", "relay-door", "state-copy")
     for name, base in APPS.items():
         wait_app(name, base)
         log(f"{name} 실행 중 ({base})")
@@ -549,10 +566,14 @@ def revoke_access(grant_id: str) -> bool:
                 "AND revoked_at IS NULL RETURNING grant_id;") != ""
 
 
+RESTORED_ADMIN: dict[str, str] = {}  # 복원한 OpenBao 의 키 관리자 토큰 {주소: 토큰}. 메모리에만 둔다
+
+
 def kek_version(tenant: str, addr: str = BAO_ADDR) -> int:
-    # 복원한 OpenBao 는 백업 뒤에 바꾼 관리자 토큰을 모른다
-    token = admin_token() if addr == BAO_ADDR else root_token()
-    status, body = http("GET", f"{addr}/v1/transit/keys/{TENANTS[tenant]}", token=token)
+    """회사 이름이나 키 이름으로 최신 버전을 조회한다."""
+    # 복원한 OpenBao 는 백업 뒤에 바꾼 관리자 토큰을 모른다. 되살아난 토큰을 정리하면서 새로 발급한 것을 쓴다
+    token = admin_token() if addr == BAO_ADDR else RESTORED_ADMIN.get(addr) or root_token()
+    status, body = http("GET", f"{addr}/v1/transit/keys/{TENANTS.get(tenant, tenant)}", token=token)
     if status != 200:
         raise RuntimeError(f"KEK 조회 실패: HTTP {status}")
     return body["data"]["latest_version"]
@@ -621,17 +642,17 @@ def unblock_tenant(tenant: str) -> bool:
                 f"WHERE tenant_id = {quote(tenant)} AND blocked_at IS NOT NULL RETURNING tenant_id;") != ""
 
 
-def issue_enroll_code(actor: str, minutes: float = 10) -> str:
+def issue_enroll_code(actor: str, minutes: float = 10, project: tuple[str, ...] = ()) -> str:
     """OTP 등록 번호. 한 번만 쓸 수 있고, 새로 만들면 전에 만든 번호는 쓸 수 없다. DB 에는 해시만 둔다.
     기기 분실을 신고한 계정은 다른 운영자가 승인한 뒤에만 발급한다 (DESIGN.md 21절)."""
     status, recovery = psql("SELECT a.status, r.recovery_id FROM account_auth a LEFT JOIN account_recovery r "
-                            f"ON r.actor_id = a.actor_id AND r.status = 'APPROVED' WHERE a.actor_id = {quote(actor)};").split("|")
+                            f"ON r.actor_id = a.actor_id AND r.status = 'APPROVED' WHERE a.actor_id = {quote(actor)};", project).split("|")
     if status == "DISABLED" or status == "RECOVERING" and not recovery:
         raise ValueError("비활성 계정입니다" if status == "DISABLED" else "아직 승인되지 않은 분실 신고가 있습니다")
     code = secrets.token_urlsafe(24)
     psql(f"BEGIN; DELETE FROM otp_enroll_code WHERE actor_id = {quote(actor)};\n"
          "INSERT INTO otp_enroll_code (code_sha256, actor_id, recovery_id, expires_at) VALUES "
-         f"('{hashlib.sha256(code.encode()).hexdigest()}', {quote(actor)}, {quote(recovery or None)}, now() + interval '{float(minutes)} minutes'); COMMIT;")
+         f"('{hashlib.sha256(code.encode()).hexdigest()}', {quote(actor)}, {quote(recovery or None)}, now() + interval '{float(minutes)} minutes'); COMMIT;", project)
     return code
 
 
@@ -704,6 +725,11 @@ def status() -> None:
     compose("ps")
     st = seal_status()
     log(f"OpenBao initialized={st.get('initialized')} sealed={st.get('sealed')} version={st.get('version')}")
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(json.loads(STATE_FILE.read_text(encoding="utf-8"))["as_of"])).total_seconds()
+        log(f"계정 상태 사본: {age:.0f}초 전" + (" ← 멈춰 있음. 이대로 원본을 잃으면 복원한 서비스를 열 수 없음" if age > 60 else ""))
+    except (OSError, ValueError, KeyError):
+        log("계정 상태 사본: 없음. python scripts/lab.py app 으로 켜세요")
     if ADMIN_FILE.exists() and st.get("sealed") is False:
         for kek in (*TENANTS.values(), OTP_KEK):
             code, body = http("GET", f"{BAO_ADDR}/v1/transit/keys/{kek}", token=admin_token())
@@ -781,15 +807,17 @@ def main() -> None:
     rs = sub.add_parser("restore", help="별도 환경에 복원하고 원본과 비교")
     rs.add_argument("--from", dest="source", help="백업 폴더 이름 (없으면 가장 최근)")
     rs.add_argument("--keys", help="키만 다른 백업에서 가져올 때 그 폴더 이름 (부분 복구가 될 수 있음)")
+    op = sub.add_parser("restore-open", help="복원한 환경의 권한을 최신 상태에 맞추고 열기")
+    op.add_argument("--failed-at", type=datetime.fromisoformat, help="원본이 멈춘 시각 (예: 2026-12-31T14:00+09:00). 없으면 지금")
     sub.add_parser("restore-down", help="복원 환경 삭제 (원본은 그대로)")
     sub.add_parser("tokens", help="OpenBao 토큰의 남은 기간과 주인 없는 토큰")
     sub.add_parser("token-rotate", help="새 토큰으로 바꾸고 옛 토큰을 폐기").add_argument("name", choices=TOKENS)
     sub.add_parser("token-prune", help="주인 없는 토큰 폐기")
     args = parser.parse_args()
     os.chdir(ROOT)
-    if args.step in ("backup", "restore", "restore-down"):
+    if args.step in ("backup", "restore", "restore-open", "restore-down"):
         import backup
-        backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None))
+        backup.main(args.step, getattr(args, "source", None), getattr(args, "keys", None), getattr(args, "failed_at", None))
     elif args.step in ("audit-match", "audit-alerts"):
         import audit_check
         audit_check.main(args.step, args.hours)

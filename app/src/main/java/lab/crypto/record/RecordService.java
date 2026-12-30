@@ -266,6 +266,11 @@ public class RecordService {
         }
     }
 
+    /** 복원한 문서가 풀리는지 확인하는 작업(VerifyJob)만 부른다. 권한을 확인하지 않고, 문서마다 감사 기록을 남기지 않는다. */
+    String readForVerification(RecordRow r) {
+        return decrypt(r, audit.beginSystem("record.verify", "verify-job", r.tenantId())).value();
+    }
+
     private record Sealed(byte[] nonce, byte[] ct) {
     }
 

@@ -144,6 +144,10 @@ Spring Session이 정한 모양 그대로다. 사용자는 `principal_name`에 �
 
 `event_id`, 대상 `actor_id`, `kind`(`RECOVERY_REPORTED`, `RECOVERY_COMPLETED`), `recovery_id`, 시도 횟수, 보낸 시각(`sent_at`, 아직이면 NULL). 연락처와 비밀 값은 넣지 않는다.
 
+### `service_state` — 서비스를 열어도 되는가
+
+한 줄만 있다. `hold`가 true면 모든 요청이 503 `SERVICE_HOLD`다. 앱은 조회만 할 수 있다. `verified`(문서 확인 결과), `backup_at`(복원한 백업의 시각), `opened_at`(연 시각. 그 전에 발급된 본인확인 결과는 받지 않는다). DESIGN.md 22.2절.
+
 ### `otp_credential` — 등록한 OTP
 
 `wrapped_secret`은 비밀 값 20바이트를 OpenBao의 `auth-otp-kek`로 직접 잠근 값이다(`vault:v1:…`). `last_step`은 마지막으로 성공한 30초 구간의 번호(1970년부터의 초 ÷ 30)이고, 이보다 뒤의 숫자만 받는다. 상태는 `PENDING`(확인 전, 10분), `ACTIVE`, `REVOKED`다.
@@ -290,6 +294,11 @@ PATCH /route-T1/api/settings   {"version": 7, "changes": {"print_limit": 50}} �
 | 503 | DEK_SWITCHING | 저장하는 동안 키가 계속 바뀌어 재시도 3번을 넘김 |
 | 503 | AUDIT_UNAVAILABLE | 감사 기록을 저장하지 못해 조회나 저장을 막음 |
 | 503 | SESSION_UNAVAILABLE | 로그인 세션을 저장하지 못함. 같은 대기표와 숫자로 다시 시도할 수 있다 |
+| 503 | SERVICE_HOLD | 복원한 뒤 아직 열지 않음 |
+| 401 | SESSION_REVOKED | 분실 신고나 비활성화로 세대 번호가 올라 이 세션을 쓸 수 없음 |
+| 403 | ACCOUNT_RECOVERING, ACCOUNT_DISABLED | 계정 복구 중, 비활성 계정 |
+| 409, 404, 403 | RECOVERY_OPEN · RECOVERY_NOT_PENDING, RECOVERY_NOT_FOUND, SELF_APPROVAL | 이미 신고함 · 승인할 상태가 아님, 없는 신고(다른 회사 포함), 본인 승인 |
+| 503 | BLOCK_NOT_SAVED, NOTICE_UNAVAILABLE | 차단이나 알림을 저장하지 못함 |
 | 503 | KMS_UNAVAILABLE | OpenBao 연결 불가, sealed, 5xx |
 | 503 | KMS_NOT_CONFIGURED | 앱 토큰 없음, 등록하지 않은 KMS |
 
@@ -347,6 +356,7 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `backup-public.pem`, `backup-private.pem` | 백업 파일을 잠그는 공개키(비밀 아님)와 푸는 개인키 | scripts/backup.py |
 | `app-db.env` | 앱 전용 DB 계정 `lab_app` | compose (app-a, app-b) |
 | `reencrypt-db.env` | 재암호화 전용 DB 계정 `lab_reencrypt` | compose (reencrypt) |
+| `state-db.env` | 계정 상태만 읽는 DB 계정 `lab_state` | compose (state-copy) |
 | `openbao-init.json` | unseal 키 1개, root 토큰 | `lab.py init/unseal/setup-kms` |
 | `kms-admin-token.json` | 관리자 토큰 (`kms-admin` 정책, 720h) | `lab.py`, 테스트 |
 | `app.env` | 앱 토큰 (`app-crypto` 정책, 720h) | compose → App A |
@@ -362,6 +372,10 @@ DB에서는 `event_id`, `at`(아래 `timestamp`), `request_id`, `instance_id`, `
 | `db.dump.cms` | `pg_dump -Fc` 결과를 CMS(AES-256-GCM, RSA-3072 공개키)로 암호화 |
 | `openbao.snap.cms` | OpenBao Raft 스냅샷을 같은 방식으로 암호화 |
 | `manifest.json` | 암호화하지 않음. 형식 번호, 시각, 버전, 표별 `행 수:해시`, 감사 기록 최소 건수, 회사별 필요한 KEK 버전, 파일 SHA-256 |
+
+### 계정 상태 사본 (`C:\dev\crypto-lab-state\accounts.json`)
+
+5초마다 통째로 바뀐다. 비밀 값은 없다. `format`(1), `as_of`(읽은 시각), `blocked`(차단 중인 회사와 이유), `accounts`(계정마다 `status`, `epoch`, `role`, `credential_id`, `recovery_id`). DESIGN.md 22.3절.
 
 ## 8. 증거 파일 (`results/session1/`)
 

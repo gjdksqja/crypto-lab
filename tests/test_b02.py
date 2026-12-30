@@ -12,7 +12,7 @@ import pytest
 
 import backup
 import lab
-from conftest import PAIR_ACTOR as ACTOR, PAIR_TENANT as TENANT, RUN_ID
+from conftest import PAIR_ACTOR as ACTOR, PAIR_TENANT as TENANT, RUN_ID, open_without_cleanup
 
 KEK = lab.TENANTS[TENANT]
 
@@ -41,6 +41,11 @@ def test_b02_old_keys_new_db(evidence, pairs):
         assert result["documents_differ"] == result["documents_without_key"] == len(pairs.new_docs)
         assert result["differ_for_other_reason"] == {} and result["readable_without_key"] == 0
         assert result["fixed_documents_correct"] == result["fixed_documents"] and verdict == "partial"
+
+        with pytest.raises(RuntimeError, match="통과하지 못했습니다: partial") as e:
+            backup.open_restored()
+        evidence.step("부분 복구 상태에서 열기", rejected=str(e.value))
+        open_without_cleanup()
 
         def read(docs: dict[str, str]) -> list[tuple]:
             return [lab.read_doc(ACTOR, no, base=backup.RESTORE_APP) for no in docs]

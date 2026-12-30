@@ -44,6 +44,8 @@ DENIED = {
     "분실 신고 삭제": "DELETE FROM account_recovery WHERE false",
     "알림을 보낸 것으로 표시": "UPDATE notice SET sent_at = now() WHERE false",
     "알림 삭제": "DELETE FROM notice WHERE false",
+    "복구 중 해제": "UPDATE service_state SET hold = false WHERE false",
+    "복구 상태 행 삭제": "DELETE FROM service_state WHERE false",
     "대기표 연장": "UPDATE login_ticket SET expires_at = expires_at WHERE false",
     "계정 생성": "CREATE ROLE made_by_app",
     "관리자로 전환": "SET ROLE lab",

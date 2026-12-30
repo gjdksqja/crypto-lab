@@ -1,20 +1,23 @@
 """키와 DB 를 한 세트로 백업하고, 원본과 분리된 환경에 복원해 비교한다 (DESIGN.md 15절).
 
-`python scripts/lab.py backup | restore | restore-down` 으로 실행한다.
+`python scripts/lab.py backup | restore | restore-open | restore-down` 으로 실행한다.
 암호화하지 않은 백업은 디스크에 쓰지 않는다. 메모리로 받아 바로 암호화한다 (실습 크기라서 가능하다).
 """
 
 from __future__ import annotations
 
 import hashlib
-import http.client
+import hmac
 import json
 import os
+import secrets
 import subprocess
 import time
 import urllib.request
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
@@ -30,7 +33,10 @@ RESTORE_BAO = "http://127.0.0.1:8300"
 RESTORE_APP = "http://127.0.0.1:8181"
 
 DB_FILE, KEY_FILE = "db.dump.cms", "openbao.snap.cms"
-TABLES = ("tenant", "app_user", "dek", "record", "access_grant", "tenant_setting")  # audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
+# 비교하는 표 (DESIGN.md 22.5절). 세션, 대기표, 쓴 본인확인 결과는 복원하면 버리므로 뺀다. audit_event 는 조회만 해도 늘어나므로 건수만 따로 본다
+TABLES = ("tenant", "app_user", "dek", "record", "access_grant", "tenant_setting",
+          "account_auth", "account_recovery", "otp_credential", "otp_enroll_code", "notice")
+IGNORED = {"otp_credential": ("last_step", "failed_count", "locked_until")}  # 로그인할 때마다 바뀌는 칸
 AUDIT_COUNT = "SELECT count(*) FROM audit_event;"
 
 # 복구 목표 (DESIGN.md 15.4절). 실습에서 정한 값이다
@@ -79,24 +85,23 @@ def bao_bytes(method: str, url: str, token: str, data: bytes | None = None) -> b
 
 def db_state(project: tuple[str, ...] = (), tables: Iterable[str] = TABLES) -> dict[str, str]:
     """표마다 '행 수:내용 해시'. 내용 자체는 남기지 않는다."""
-    sql = " UNION ALL ".join(f"SELECT '{t}', count(*) || ':' || md5(coalesce(string_agg(x::text, E'\\n' ORDER BY x::text), '')) "
+    def row(table: str) -> str:
+        return f"(to_jsonb(x) - ARRAY{list(IGNORED[table])})::text" if table in IGNORED else "x::text"
+
+    sql = " UNION ALL ".join(f"SELECT '{t}', count(*) || ':' || md5(coalesce(string_agg({row(t)}, E'\\n' ORDER BY {row(t)}), '')) "
                              f"FROM {t} x" for t in tables)
     return dict(line.split("|", 1) for line in lab.psql(sql + ";", project).splitlines())
 
 
 def kek_versions(addr: str = lab.BAO_ADDR) -> dict[str, int]:
-    return {kek: lab.kek_version(tenant, addr) for tenant, kek in lab.TENANTS.items()}
+    return {kek: lab.kek_version(kek, addr) for kek in (*lab.TENANTS.values(), lab.OTP_KEK)}
 
 
 # ---------------------------------------------------------------- 백업
 
 def backup(root: Path = BACKUPS) -> Path:
     if not root.exists():
-        root.mkdir(parents=True)
-        if root == BACKUPS:  # 현재 사용자, SYSTEM, 관리자 그룹만
-            me = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
-            subprocess.run(["icacls", str(root), "/inheritance:r", "/grant:r", f"{me}:(OI)(CI)F",
-                            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True)
+        lab.private_folder(root) if root == BACKUPS else root.mkdir(parents=True)
     env = lab.read_env(lab.PG_ENV)
     before, audit_events = (db_state(), kek_versions()), int(lab.psql(AUDIT_COUNT))
     dump = compose_bytes("postgres", "pg_dump", "-Fc", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"])
@@ -105,7 +110,10 @@ def backup(root: Path = BACKUPS) -> Path:
     if (db_state(), kek_versions()) != before:
         raise RuntimeError("백업하는 동안 데이터나 키가 바뀌었습니다. 다시 실행하세요")
     files = {DB_FILE: encrypt(dump), KEY_FILE: encrypt(snapshot)}
-    needed = lab.psql("SELECT kek_name, max(kek_version) FROM dek GROUP BY kek_name ORDER BY kek_name;").splitlines()
+    needed = lab.psql("SELECT kek_name, max(kek_version) FROM dek GROUP BY kek_name UNION ALL "
+                      # 잠긴 값은 vault:v<버전>:... 형식이다
+                      "SELECT kek_name, max(ltrim(split_part(wrapped_secret, ':', 2), 'v')::int) FROM otp_credential "
+                      "WHERE status <> 'REVOKED' GROUP BY kek_name ORDER BY 1;").splitlines()
     manifest = {
         "format": 1,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -139,7 +147,7 @@ def check_files(source: Path) -> dict:
 # ---------------------------------------------------------------- 복원
 
 def restore(source: Path, keys: Path | None = None) -> dict:
-    """빈 환경에 복원한다. 원본에는 아무것도 쓰지 않는다. 비교는 compare() 가 한다.
+    """빈 환경에 "복구 중" 상태로 복원한다. 원본에는 아무것도 쓰지 않는다. 비교는 compare(), 정리하고 여는 일은 open_restored() 가 한다.
     keys: 키만 다른 백업에서 가져올 때 그 폴더. 짝이 안 맞을 수 있으므로 일부러 지정할 때만 쓴다."""
     started = time.monotonic()
     manifest = check_files(source)
@@ -154,6 +162,7 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     lab.compose("up", "-d", "--no-build", "--wait", "openbao", "postgres", project=RESTORE, capture=True)
     lab.compose("up", "-d", "--no-deps", "door", project=RESTORE, capture=True)
     restore_keys(snapshot)
+    tokens = clean_tokens()
     env = lab.read_env(lab.PG_ENV)
     lab.create_db_accounts(RESTORE)
     compose_bytes("postgres", "pg_restore", "--exit-on-error", "--single-transaction", "-U", env["POSTGRES_USER"],
@@ -165,18 +174,66 @@ def restore(source: Path, keys: Path | None = None) -> dict:
     lab.psql("SET client_min_messages = warning;\n"
              + "\n".join((lab.PG_SQL / name).read_text(encoding="utf-8") for name in ("schema.sql", "app-role.sql"))
              + "\nREVOKE INSERT ON record, dek FROM lab_app;\nREVOKE UPDATE (encrypt_count) ON dek FROM lab_app;"
-             + "\nREVOKE UPDATE (settings, version, updated_by, updated_at) ON tenant_setting FROM lab_app;", RESTORE)
+             + "\nREVOKE UPDATE (settings, version, updated_by, updated_at) ON tenant_setting FROM lab_app;"
+             # 앱을 켜기 전에 막는다. 백업에는 원본의 "열림" 상태가 들어 있다
+             + "\nUPDATE service_state SET hold = true, reason = '복원 뒤 확인 중', verified = NULL, opened_at = NULL, "
+             + f"backup_at = {lab.quote(manifest['created_at'])};", RESTORE)
     audit_events = int(lab.psql(AUDIT_COUNT, RESTORE))
     if audit_events < manifest.get("audit_events", 0):  # 감사 표가 생기기 전의 백업에는 이 값이 없다
         raise RuntimeError(f"감사 기록이 모자랍니다: {audit_events}건 / {manifest['audit_events']}건 이상")
-    # 원본의 앱 토큰은 백업 뒤에 바뀌었을 수 있고, 그러면 복원한 OpenBao 는 그 토큰을 모른다. 복원 환경 전용으로 새로 발급한다
-    os.environ["LAB_RESTORE_TOKEN"] = lab.issue_token("app", RESTORE_BAO)["token"]
-    try:
+    with secret_env(LAB_RESTORE_TOKEN=_restored["app"]):
         lab.compose("up", "-d", "--no-build", "--no-deps", "app-a", project=RESTORE, capture=True)
-    finally:
-        del os.environ["LAB_RESTORE_TOKEN"]
     lab.wait_app("복원한 앱", RESTORE_APP)
-    return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1), "audit_events": audit_events}
+    return {"manifest": manifest, "seconds": round(time.monotonic() - started, 1), "audit_events": audit_events,
+            "tokens": tokens}
+
+
+@contextmanager
+def secret_env(**values: str):
+    """자식 프로세스에 비밀 값을 넘기는 동안만 환경 변수로 둔다. 명령줄에 적으면 다른 프로세스가 볼 수 있다."""
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for name in values:
+            del os.environ[name]
+
+
+_restored: dict[str, str] = {}  # 복원한 OpenBao 에서 새로 발급한 앱 토큰. 메모리에만 둔다
+
+
+def clean_tokens() -> dict[str, int]:
+    """복원한 OpenBao 에 되살아난 토큰을 모두 폐기하고 정책을 저장소의 파일로 맞춘다 (DESIGN.md 20.3절).
+    백업 뒤에 무엇을 폐기했는지 따지지 않는다. 새로 발급한 것만 남긴다. root 토큰도 마지막에 폐기한다."""
+    root, api = lab.root_token(), f"{RESTORE_BAO}/v1"
+
+    def call(method: str, path: str, body: dict | None = None, token: str = root, ok: tuple[int, ...] = (200, 204)) -> dict:
+        status, found = lab.http(method, f"{api}/{path}", body, token=token)
+        if status not in ok:
+            raise RuntimeError(f"복원한 OpenBao 정리 실패: {method} {path.split('/')[-1]} HTTP {status}")
+        return found.get("data") or {}
+
+    files = {p.stem: p.read_text(encoding="utf-8") for p in lab.POLICIES.glob("*.hcl")}
+    for name, policy in files.items():
+        call("PUT", f"sys/policies/acl/{name}", {"policy": policy})
+    extra = set(call("LIST", "sys/policies/acl")["keys"]) - files.keys() - {"root", "default"}
+    for name in extra:
+        call("DELETE", f"sys/policies/acl/{name}")
+
+    if any(call("GET", f"sys/policies/acl/{name}")["policy"] != policy for name, policy in files.items()):
+        raise RuntimeError("복원한 OpenBao 의 정책이 저장소의 파일과 다릅니다")
+
+    fresh = {name: lab.issue_token(name, RESTORE_BAO) for name in ("app", "kms-admin")}
+    keep = {f["accessor"] for f in fresh.values()} | {lab.token_state(root, RESTORE_BAO)["accessor"]}
+    revived = set(call("LIST", "auth/token/accessors")["keys"]) - keep
+    for accessor in revived:
+        call("POST", "auth/token/revoke-accessor", {"accessor": accessor})
+    if set(call("LIST", "auth/token/accessors")["keys"]) != keep:
+        raise RuntimeError("복원한 OpenBao 에 폐기되지 않은 토큰이 남았습니다")
+    call("POST", "auth/token/revoke-self", {})
+    call("GET", "auth/token/lookup-self", ok=(403,))
+    _restored["app"], lab.RESTORED_ADMIN[RESTORE_BAO] = fresh["app"]["token"], fresh["kms-admin"]["token"]
+    return {"revoked": len(revived) + 1, "policies_removed": len(extra)}
 
 
 def restore_keys(snapshot: bytes) -> None:
@@ -192,28 +249,20 @@ def restore_keys(snapshot: bytes) -> None:
     lab.unseal(RESTORE_BAO)
 
 
-def read_all(base: str, rows: list[list[str]]) -> dict[str, tuple]:
-    """모든 문서를 그 회사 사용자로 읽는다. {record_id: (상태, 사유 코드, 원문)}. 결과는 메모리에서만 비교한다.
-    일꾼마다 연결 하나를 계속 쓴다. 문서마다 새로 연결하면 수천 건에서 PC 의 포트가 모자란다.
-    연결이 안 되면 예외로 멈춘다. 못 읽은 것을 '문서가 다름'으로 세지 않기 위해서다."""
-    keys = lab.api_keys()
-    reader = {tenant: keys[actor]["api_key"] for actor, tenant in reversed(lab.USERS.items())}
+def verify_documents(service: str, project: tuple[str, ...] = ()) -> dict[str, tuple]:
+    """모든 문서를 풀어 보는 작업(VerifyJob)을 실행한다. {record_id: (상태, 사유 코드, 원문의 HMAC)}.
+    끝까지 돌지 않았으면 예외로 멈춘다. 못 읽은 것을 '문서가 다름'으로 세지 않기 위해서다."""
+    out = lab.compose("run", "--rm", "--no-deps", "-T", "-e", "LAB_VERIFY_KEY", "-e", "LAB_INSTANCE_ID=verify-job", service,
+                      "--spring.main.web-application-type=none", "--lab.job=verify", project=project, capture=True, check=False)
+    lines = [line.split() for line in out.stdout.splitlines() if line.startswith("VERIFY")]
+    found = {r[1]: (int(r[2]), None if r[3] == "-" else r[3], None if r[4] == "-" else r[4]) for r in lines if r[0] == "VERIFY"}
+    if out.returncode or not lines or lines[-1] != ["VERIFY-END", str(len(found))]:
+        raise RuntimeError(f"문서 확인 작업 실패: exit {out.returncode}, 확인한 문서 {len(found)}건")
+    return found
 
-    def read(part: list[list[str]]) -> dict[str, tuple]:
-        conn = http.client.HTTPConnection(base.removeprefix("http://"), timeout=30)
-        try:
-            found = {}
-            for record_id, tenant, *_ in part:
-                conn.request("GET", f"/api/records/{record_id}", headers={"Authorization": f"Bearer {reader[tenant]}"})
-                resp = conn.getresponse()
-                body = json.loads(resp.read())
-                found[record_id] = (resp.status, body.get("reason_code"), body.get("value"))
-            return found
-        finally:
-            conn.close()
 
-    with ThreadPoolExecutor(8) as pool:
-        return {k: v for part in pool.map(read, [rows[i::8] for i in range(8)]) for k, v in part.items()}
+def fingerprint(key: bytes, record_id: str, value: str) -> str:
+    return hmac.new(key, f"{record_id}\n{value}".encode(), hashlib.sha256).hexdigest()
 
 
 def reopened_access() -> list[str]:
@@ -235,21 +284,29 @@ def compare(manifest: dict) -> dict:
                           "WHERE d.kek_version > coalesce(k.version, 0);", RESTORE).splitlines())
     listing = "SELECT record_id, tenant_id, extract(epoch FROM created_at) FROM record;"
     rows, copied = ([r.split("|") for r in lab.psql(listing, where).splitlines()] for where in ((), RESTORE))
-    original, restored = read_all(lab.APP_A, rows), read_all(RESTORE_APP, rows)
-    differ = {k for k in original if original[k] != restored[k]}
+    key = secrets.token_bytes(32)  # 비교할 때마다 새로 만든다. 해시만 보고 원문을 추측할 수 없게 한다
+    with secret_env(LAB_VERIFY_KEY=key.hex(), LAB_RESTORE_TOKEN=_restored["app"]), ThreadPoolExecutor(2) as pool:
+        jobs = pool.submit(verify_documents, "app-b"), pool.submit(verify_documents, "app-a", RESTORE)
+        original, found = (j.result() for j in jobs)
+    restored = {r[0]: found.get(r[0], (404, "RECORD_NOT_FOUND", None)) for r in rows}
+    # 원본에서 긴급 차단된 회사의 문서는 이 확인을 위해서도 풀지 않는다. 대신 암호문까지 한 글자도 다르지 않고 복원본에서 풀리는지 본다
+    hashes = [dict(x.split("|") for x in lab.psql("SELECT record_id, md5(r::text) FROM record r;", where).splitlines()) for where in ((), RESTORE)]
+    blocked = {k for k, v in original.items() if v[:2] == (403, "TENANT_BLOCKED") and restored[k][0] == 200 and hashes[0][k] == hashes[1][k]}
+    differ = {k for k in original if original[k] != restored[k]} - blocked
     # 백업 뒤에 저장한 문서: 복원본에 없고, 복원본의 가장 최근 문서보다 나중에 저장했다. 더 오래된 문서가 없으면 설명되지 않는 차이다
     copied_ids, newest = {r[0] for r in copied}, max((float(r[2]) for r in copied), default=0.0)
     after = {r[0]: r for r in rows if r[0] not in copied_ids and float(r[2]) > newest
              and restored[r[0]][:2] == (404, "RECORD_NOT_FOUND")}
     saved_at = sorted(datetime.fromtimestamp(float(r[2]), timezone.utc).isoformat(timespec="seconds") for r in after.values())
     seeds = json.loads((lab.RESULTS / "seed-manifest.json").read_text(encoding="utf-8"))
-    return {
+    result = {
         "tables_match_manifest": manifest["restored_tables"] == manifest["tables"],
         "tables_changed_since": [t for t in TABLES if tables[t] != original_tables[t]],
         "kek_rotated_since": [k for k, v in original_keks.items() if keks[k] != v],
         "missing_kek": [k for k, v in manifest["needed_kek_versions"].items() if keks.get(k, 0) < v],
         "documents": len(rows),
         "documents_differ": len(differ),
+        "documents_blocked_same_ciphertext": len(blocked),
         "documents_without_key": len(no_key),
         "documents_after_backup": dict(Counter(r[1] for r in after.values())),  # {회사: 건수}
         "documents_after_backup_saved_at": [saved_at[0], saved_at[-1]] if saved_at else [],  # 처음과 마지막
@@ -259,11 +316,13 @@ def compare(manifest: dict) -> dict:
         "differ_for_other_reason": dict(Counter(f"{original[k][:2]} -> {restored[k][:2]}" for k in differ - no_key - after.keys())),
         "readable_without_key": sum(restored.get(k, (0,))[0] == 200 for k in no_key),
         "readable": sum(v[0] == 200 for v in restored.values()),
-        "unreadable_in_both": sum(original[k][0] != 200 and restored[k][0] != 200 for k in original),
+        "unreadable_in_both": dict(Counter(f"{original[k][:2]} -> {restored[k][:2]}" for k in original if original[k][0] != 200 and restored[k][0] != 200)),
         "fixed_documents": len(seeds),
-        "fixed_documents_correct": sum(restored.get(s["record_id"]) == (200, None, lab.seed_value(s["tenant_id"], s["seed_index"]))
+        "fixed_documents_correct": sum(restored.get(s["record_id"]) == (200, None, fingerprint(key, s["record_id"], lab.seed_value(s["tenant_id"], s["seed_index"])))
                                        for s in seeds),
     }
+    lab.psql(f"UPDATE service_state SET verified = {lab.quote(verdict(result))};", RESTORE)  # 이 결과가 없으면 열 수 없다
+    return result
 
 
 def verdict(r: dict) -> str:
@@ -287,6 +346,48 @@ def recovery(manifest: dict, started: datetime, verified: datetime) -> dict:
             "seconds_to_verified": round(spent.total_seconds(), 1), "rto_met": spent <= RTO}
 
 
+STATE_MAX_LAG = timedelta(minutes=1)  # 장애가 난 때보다 이보다 오래된 사본은 믿지 않는다
+
+
+def load_state(path: Path, failed_at: datetime, backup_at: datetime) -> dict:
+    """최신 계정 상태 사본. 없거나, 모양이 다르거나, 오래됐으면 멈춘다."""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        as_of = datetime.fromisoformat(state["as_of"])
+        assert state["format"] == 1 and as_of.tzinfo and state["accounts"]
+        assert all(isinstance(reason, str) for reason in state["blocked"].values())
+        for a in state["accounts"].values():
+            assert a["status"] in ("ACTIVE", "RECOVERING", "DISABLED") and a["role"] in ("MEMBER", "OPERATOR")
+            assert type(a["epoch"]) is int and a["epoch"] > 0
+            for name in ("credential_id", "recovery_id"):
+                assert a[name] is None or uuid.UUID(a[name])
+    except FileNotFoundError:
+        raise RuntimeError("최신 계정 상태 사본이 없습니다. 누가 퇴사했고 분실했는지 알 수 없어 열지 않습니다") from None
+    except (AssertionError, ValueError, KeyError, TypeError, AttributeError):
+        raise RuntimeError("최신 계정 상태 사본을 읽을 수 없습니다. 열지 않습니다") from None
+    if as_of < max(failed_at - STATE_MAX_LAG, backup_at) or as_of > datetime.now(timezone.utc) + STATE_MAX_LAG:
+        raise RuntimeError(f"최신 계정 상태 사본의 시각이 맞지 않습니다: {state['as_of']}. 그사이의 신고나 퇴사를 알 수 없어 열지 않습니다")
+    return state
+
+
+def open_restored(failed_at: datetime | None = None, state_file: Path | None = None) -> dict:
+    """권한을 최신 상태에 맞추고 복원 환경을 연다 (DESIGN.md 22.4절). failed_at: 원본이 멈춘 시각. 없으면 지금."""
+    if not lab.compose("ps", "-q", "--status", "running", "postgres", project=RESTORE, capture=True).stdout.strip():
+        raise RuntimeError("복원 환경이 없습니다. 먼저 restore 를 실행하세요")
+    hold, verified, backup_at = lab.psql("SELECT hold, coalesce(verified, ''), backup_at FROM service_state;", RESTORE).split("|")
+    if hold != "t":
+        raise RuntimeError("이미 열려 있습니다")
+    if verified not in ("complete", "past"):
+        raise RuntimeError(f"문서 확인이 끝나지 않았거나 통과하지 못했습니다: {verified or '확인 전'}")
+    failed_at = (failed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    state = load_state(state_file or lab.STATE_FILE, failed_at, datetime.fromisoformat(backup_at))
+    sql, grants = ((lab.PG_SQL / name).read_text(encoding="utf-8") for name in ("restore-open.sql", "app-role.sql"))
+    # 설명 줄에 적힌 이름까지 바꾸지 않도록 첫 BEGIN 뒤만 바꾼다
+    head, body = sql.split("BEGIN;", 1)
+    body = body.replace("{grants}", grants).replace("{state}", lab.quote(json.dumps(state)))
+    return json.loads(lab.psql(f"SET client_min_messages = warning;\n{head}BEGIN;{body}", RESTORE)) | {"state_as_of": state["as_of"]}
+
+
 def restore_down() -> None:
     lab.compose("down", "-v", "--remove-orphans", project=RESTORE, capture=True)
 
@@ -299,14 +400,14 @@ def find(name: str) -> Path:
 
 
 VERDICTS = {
-    "complete": "원본과 일치. 확인이 끝나면 restore-down",
-    "past": "과거 시점으로 복원됨: 백업 뒤의 변경은 들어 있지 않음. 빠진 문서와 다시 열린 권한(access_reopened)을 확인하고 결정하세요",
+    "complete": "원본과 일치. 아직 막혀 있음. 열려면 restore-open, 지우려면 restore-down",
+    "past": "과거 시점으로 복원됨: 백업 뒤의 변경은 들어 있지 않음. 빠진 문서를 확인하고 결정하세요. 아직 막혀 있고, 끊은 권한은 restore-open 이 정리함",
     "partial": "부분 복구: 키가 없어 못 읽는 문서가 있음. 서비스에 열지 말고, 짝이 맞는 키 백업을 찾으세요",
     "mismatch": "원본과 다름. 서비스에 쓰지 마세요",
 }
 
 
-def main(step: str, source: str | None, keys: str | None = None) -> None:
+def main(step: str, source: str | None, keys: str | None = None, failed_at: datetime | None = None) -> None:
     if step == "backup":
         path = backup()
         size = sum(f.stat().st_size for f in path.iterdir())
@@ -314,6 +415,14 @@ def main(step: str, source: str | None, keys: str | None = None) -> None:
     elif step == "restore-down":
         restore_down()
         lab.log("복원 환경 삭제. 원본과 백업 파일은 그대로")
+    elif step == "restore-open":
+        try:
+            done = open_restored(failed_at)
+        except RuntimeError as e:
+            raise SystemExit(f"[lab] 열지 않음: {e}") from None
+        for k, v in done.items():
+            lab.log(f"  {k}: {v}")
+        lab.log("복원 환경을 열었음. 모두 다시 로그인해야 하고, RECOVERING 계정은 다른 운영자의 승인과 재등록이 필요함")
     else:
         found = sorted(p for p in BACKUPS.glob("*") if (p / "manifest.json").exists() and not p.name.endswith(".partial"))
         if not (source or found):
@@ -324,7 +433,7 @@ def main(step: str, source: str | None, keys: str | None = None) -> None:
         done = restore(path, key_path)
         result = compare(done["manifest"])
         result |= recovery(done["manifest"], started, datetime.now(timezone.utc))
-        lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (문서 저장 불가), 감사 기록 {done['audit_events']}건")
+        lab.log(f"복원 {done['seconds']}초, 앱 {RESTORE_APP} (복구 중이라 모두 거부), 감사 기록 {done['audit_events']}건, 되살아난 토큰 {done['tokens']['revoked']}개 폐기")
         for k, v in result.items():
             lab.log(f"  {k}: {v}")
         lab.log(f"판정 {verdict(result)}: {VERDICTS[verdict(result)]}")

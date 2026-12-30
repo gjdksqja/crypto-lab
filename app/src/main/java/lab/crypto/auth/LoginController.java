@@ -49,6 +49,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class LoginController {
 
     private final IdTokenVerifier tokens;
+    private final ServiceState service;
     private final Accounts accounts;
     private final LoginTickets tickets;
     private final OtpCredentials otp;
@@ -58,9 +59,10 @@ public class LoginController {
     private final CookieSerializer cookies;
     private final AuditLog audit;
 
-    LoginController(IdTokenVerifier tokens, Accounts accounts, LoginTickets tickets, OtpCredentials otp, JdbcClient jdbc,
+    LoginController(IdTokenVerifier tokens, ServiceState service, Accounts accounts, LoginTickets tickets, OtpCredentials otp, JdbcClient jdbc,
             TransactionTemplate tx, SessionRepository<?> sessions, CookieSerializer cookies, AuditLog audit) {
         this.tokens = tokens;
+        this.service = service;
         this.accounts = accounts;
         this.tickets = tickets;
         this.otp = otp;
@@ -99,6 +101,7 @@ public class LoginController {
         try {
             Verified token = tokens.verify(body.idToken()); // 서명, 발급한 곳, 받을 곳, 유효기간
             ev.actor(Actor.named(token.actorId(), null));
+            service.requireIssuedAfterOpening(token.issuedAt());
             jdbc.sql("DELETE FROM used_login_token WHERE expires_at < now() - interval '1 hour'").update();
             tickets.deleteExpired();
             Outcome done = tx.execute(status -> identify(token, routeTenant, ev));

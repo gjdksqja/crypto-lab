@@ -1,0 +1,49 @@
+{
+  "scenario_id": "G01",
+  "title": "백업한 때의 문서는 모두 원본과 같고, 필요한 키가 모두 있다",
+  "started_at": "2026-12-30T16:11:12.213130+00:00",
+  "steps": [
+    {
+      "step": "원본과 비교",
+      "verdict": "past",
+      "tables_match_manifest": true,
+      "tables_changed_since": [
+        "tenant",
+        "app_user",
+        "access_grant",
+        "account_auth",
+        "account_recovery",
+        "otp_credential",
+        "otp_enroll_code",
+        "notice"
+      ],
+      "kek_rotated_since": [],
+      "missing_kek": [],
+      "documents": 14170,
+      "documents_differ": 0,
+      "documents_blocked_same_ciphertext": 12869,
+      "documents_without_key": 0,
+      "documents_after_backup": {},
+      "documents_after_backup_saved_at": [],
+      "documents_only_in_restored": 0,
+      "access_reopened": [
+        "grant 1bea063c-8805-444d-a53e-dc315640d94a",
+        "tenant tenant-c"
+      ],
+      "differ_for_other_reason": {},
+      "readable_without_key": 0,
+      "readable": 13975,
+      "unreadable_in_both": {
+        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 195
+      },
+      "fixed_documents": 200,
+      "fixed_documents_correct": 200
+    },
+    {
+      "step": "OTP 키",
+      "needed": 1,
+      "restored": 1
+    }
+  ],
+  "finished_at": "2026-12-30T16:11:12.226246+00:00"
+}

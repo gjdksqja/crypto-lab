@@ -28,7 +28,7 @@ import org.springframework.stereotype.Component;
 public class IdTokenVerifier {
 
     /** 검사를 통과한 결과. tokenId 는 한 번만 쓰는 번호다. */
-    record Verified(String actorId, String tokenId, Instant expiresAt) {
+    record Verified(String actorId, String tokenId, Instant issuedAt, Instant expiresAt) {
     }
 
     private final LoginProperties props;
@@ -67,7 +67,7 @@ public class IdTokenVerifier {
         if (!now.isBefore(expiresAt)) {
             throw new LabException(HttpStatus.UNAUTHORIZED, ReasonCode.LOGIN_TOKEN_EXPIRED);
         }
-        return new Verified(jwt.getSubject(), jwt.getId(), expiresAt);
+        return new Verified(jwt.getSubject(), jwt.getId(), jwt.getIssuedAt(), expiresAt);
     }
 
     private static boolean usable(String value) {

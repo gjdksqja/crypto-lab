@@ -52,11 +52,13 @@ public class CallerFilter extends OncePerRequestFilter {
     /** 아직 세션이 없는 요청. 중계 서버의 신원만 여기서 확인하고, 본인확인 결과나 대기표는 컨트롤러가 확인한다. */
     static final String[] BEFORE_SESSION = {LOGIN, OTP, OTP_ENROLL, OTP_CONFIRM, RECOVERY};
 
+    private final ServiceState service;
     private final Accounts accounts;
     private final LoginProperties props;
     private final AuditLog audit;
 
-    CallerFilter(Accounts accounts, LoginProperties props, AuditLog audit) {
+    CallerFilter(ServiceState service, Accounts accounts, LoginProperties props, AuditLog audit) {
+        this.service = service;
         this.accounts = accounts;
         this.props = props;
         this.audit = audit;
@@ -74,6 +76,7 @@ public class CallerFilter extends OncePerRequestFilter {
         boolean relayed = request.getHeader(RELAY_KEY) != null || request.getRequestURI().startsWith("/auth/");
         AuditEvent ev = audit.begin(relayed ? "auth.relay" : "auth.api_key", null).target(request.getRequestURI());
         try {
+            service.requireOpen(); // 신원을 확인하기도 전에 막는다. 복원 직후에는 신원 정보부터 믿을 수 없다
             Actor actor = relayed ? viaRelay(request, ev) : accounts.byApiKey(request.getHeader("Authorization"))
                     .orElseThrow(CallerFilter::unauthenticated);
             if (actor != null) {

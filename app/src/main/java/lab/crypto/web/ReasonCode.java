@@ -15,6 +15,7 @@ public final class ReasonCode {
     public static final String OTP_NOT_ENROLLED = "OTP_NOT_ENROLLED";   // 403 확인까지 끝난 OTP 등록이 없음
     public static final String OTP_ALREADY_ENROLLED = "OTP_ALREADY_ENROLLED"; // 409 이미 등록함
     public static final String ENROLL_CODE_INVALID = "ENROLL_CODE_INVALID"; // 403 등록 번호가 없거나 남의 것, 만료됨, 이미 씀
+    public static final String SERVICE_HOLD = "SERVICE_HOLD";           // 503 복원한 뒤 아직 열지 않음
     public static final String SESSION_REVOKED = "SESSION_REVOKED";     // 401 계정의 세대 번호가 오르기 전에 만든 세션
     public static final String ACCOUNT_RECOVERING = "ACCOUNT_RECOVERING"; // 403 기기 분실을 신고해 막혀 있음
     public static final String ACCOUNT_DISABLED = "ACCOUNT_DISABLED";   // 403 비활성 계정

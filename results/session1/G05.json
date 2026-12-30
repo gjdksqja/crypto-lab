@@ -1,0 +1,74 @@
+{
+  "scenario_id": "G05",
+  "title": "원본의 신고부터 복원 뒤의 로그인까지 감사 기록이 이어진다",
+  "started_at": "2026-12-30T16:11:31.585725+00:00",
+  "steps": [
+    {
+      "step": "원본",
+      "chain": [
+        [
+          "recovery.report",
+          "olga",
+          "ALLOW"
+        ],
+        [
+          "recovery.approve",
+          "oscar",
+          "ALLOW"
+        ],
+        [
+          "auth.otp.confirm",
+          "olga",
+          "ALLOW"
+        ]
+      ]
+    },
+    {
+      "step": "사본과 정리",
+      "state_has_same_report": true,
+      "accounts": 7,
+      "olga": [
+        {
+          "before": "ACTIVE",
+          "after": "RECOVERING"
+        }
+      ]
+    },
+    {
+      "step": "복원 뒤",
+      "chain": [
+        [
+          "recovery.approve",
+          "oscar",
+          "ALLOW"
+        ],
+        [
+          "auth.otp.confirm",
+          "olga",
+          "ALLOW"
+        ],
+        [
+          "auth.login",
+          "olga",
+          "ALLOW"
+        ]
+      ]
+    },
+    {
+      "step": "비밀 값과 원문 검색",
+      "searched": 31,
+      "found": {
+        "복원본 감사 기록": 0,
+        "복원한 앱 로그": 0,
+        "계정 상태 사본": 0,
+        "이 시험의 증거": 0
+      },
+      "log_has_requests": true
+    },
+    {
+      "step": "원본",
+      "unchanged": true
+    }
+  ],
+  "finished_at": "2026-12-30T16:11:33.515285+00:00"
+}

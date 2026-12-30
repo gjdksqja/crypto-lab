@@ -1,6 +1,6 @@
 # crypto-lab — 암호화 시스템 검증 실습
 
-상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료 → [TESTS.md](TESTS.md)
+상태: 1회차, 2회차, 3회차(백업과 복원), 4회차(감사와 경보) 완료. V1 끝. 5회차(중계 서버, 로그인, 회사 설정) 완료. 6회차(OTP) 완료. 7회차(계정 복구) 완료. 8회차(통합 복구) 완료 → [TESTS.md](TESTS.md)
 기준 문서: [보안 실습 V2.1](reference/crypto-system-lab-prompt-v2.1.md) (2026-12-26부터. 이전 기준과 환경 기록은 [PROJECT-PROMPT.md](PROJECT-PROMPT.md)) · 설계: [DESIGN.md](DESIGN.md) · 데이터 형태: [DATA-FORMAT.md](DATA-FORMAT.md) · **결정과 문제 해결 이력: [HISTORY.md](HISTORY.md)**
 
 > 로컬 격리 실습 환경이다. 가상 데이터만 쓰며, 보안 인증이나 운영 수준의 안전성을 검증한 것이 아니다.
@@ -25,7 +25,7 @@ pytest (호스트)  ──HTTP──▶  App A :8081, B :8082  ──X-Vault-Tok
 
 ```text
 C:\dev\crypto-lab
-├─ compose.yaml                     # 컨테이너 6개 정의 (openbao, postgres, app-a, app-b, relay, relay-door)
+├─ compose.yaml                     # 컨테이너 7개 정의 (openbao, postgres, app-a, app-b, relay, relay-door, state-copy)
 ├─ compose.restore.yaml             # 복원 환경에서만 덧붙이는 설정 (밖으로 나가는 길 차단)
 ├─ infra/openbao/
 │  ├─ bao.hcl                       # OpenBao 서버 설정 (Raft, listener, 감사 장치)
@@ -33,11 +33,12 @@ C:\dev\crypto-lab
 │     ├─ app-crypto.hcl             # 앱 토큰 정책: datakey, decrypt, OTP 전용 키로 잠그고 풀기만
 │     ├─ kms-admin.hcl              # 관리자 정책: 키 생성·회전·설정, export/backup 거부
 │     └─ backup.hcl                 # 백업 정책: 스냅샷만
-├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(앱 DB 계정 권한). lab.py migrate가 실행
+├─ infra/postgres/                  # ★ schema.sql(테이블), app-role.sql(DB 계정 권한). lab.py migrate가 실행. restore-open.sql은 복원 뒤 권한 정리
+├─ infra/state-copy/                # 최신 계정 상태를 5초마다 DB 밖에 적어 두는 작은 작업
 ├─ scripts/lab.py                   # 운영 스크립트: 초기화, unseal, 정책·토큰·키, 사용자, 시드
 ├─ scripts/otp_phone.py             # 휴대폰의 구글 OTP 앱에 등록하는 창 (.venv 의 python 으로 실행)
 ├─ scripts/audit_check.py           # ★ 앱과 OpenBao 의 감사 기록 맞춰 보기, 경보 규칙 D01·D02
-├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교 (lab.py backup / restore 로 실행)
+├─ scripts/backup.py                # ★ 백업, 별도 환경에 복원, 원본과 비교, 정리하고 열기 (lab.py backup / restore / restore-open)
 ├─ relay/                           # ★ 중계 서버 (별도 Spring Boot 앱). RelayController.java 하나가 전부
 ├─ app/                             # Spring Boot 앱
 │  ├─ Dockerfile, build.gradle
@@ -49,12 +50,14 @@ C:\dev\crypto-lab
 │     ├─ kms/TokenRenewer.java      # ★ 앱이 쓰는 토큰의 기간을 12시간마다 스스로 연장
 │     ├─ dek/EncryptedWriter.java   # ★ 키 확인과 저장을 한 트랜잭션으로, 키가 바뀌면 다시 암호화
 │     ├─ record/ReencryptJob.java   # ★ 옛 키 문서를 현재 키로 바꾸는 별도 작업
+│     ├─ record/VerifyJob.java      # 문서를 모두 풀어 원본과 복원본을 비교하는 별도 작업
 │     ├─ dek/DekCache.java          # ★ 푼 데이터 키 캐시 (1시간, 서버마다 따로)
 │     ├─ dek/DekService.java        # ★ 회사별 DEK 세대: 생성, 조회, 암호화 건수 상한
 │     ├─ record/RecordService.java  # ★ 암복호화 흐름, 인가(회사 일치) 확인 순서
 │     ├─ record/RecordController.java  # API
 │     ├─ auth/SecurityConfig.java   # Spring Security 필터 순서와 주소별 규칙
 │     ├─ auth/CallerFilter.java     # ★ 누가 보냈는지 확인: 중계 서버 + 세션, 또는 API 키
+│     ├─ auth/ServiceState.java     # ★ 복원한 뒤 정리가 끝날 때까지 모든 요청을 막음
 │     ├─ auth/IdTokenVerifier.java  # ★ 본인확인 결과의 서명, 발급한 곳, 받을 곳, 유효기간 검사
 │     ├─ auth/LoginController.java  # ★ 두 단계 로그인(본인확인 → 대기표 → OTP 숫자 → 세션), 로그아웃
 │     ├─ auth/LoginTickets.java     # ★ 대기표: 만들기, 주인 확인, 한 번만 쓰기
@@ -75,6 +78,7 @@ C:\dev\crypto-lab
 └─ reference/                       # 기준 문서 원본 (수정하지 않음)
 
 C:\dev\crypto-lab-secrets            # ⚠ 저장소 밖: unseal 키, root/관리자/앱/백업 토큰, API 키, DB 비밀번호, 백업을 푸는 개인키
+C:\dev\crypto-lab-state              # 저장소 밖: 최신 계정 상태 사본 (비밀 아님, DESIGN.md 22.3절)
 C:\dev\crypto-lab-backups            # 저장소 밖: 암호화한 백업. 비밀 폴더가 없으면 풀 수 없다
 ```
 
@@ -126,6 +130,21 @@ python scripts/lab.py tokens
 ```
 ```powershell
 python scripts/lab.py token-rotate app
+```
+
+백업, 별도 환경에 복원, 권한을 정리하고 열기, 복원 환경 삭제 (원본은 계속 돈다):
+
+```powershell
+python scripts/lab.py backup
+```
+```powershell
+python scripts/lab.py restore
+```
+```powershell
+python scripts/lab.py restore-open
+```
+```powershell
+python scripts/lab.py restore-down
 ```
 
 종료 (데이터는 볼륨에 남는다):

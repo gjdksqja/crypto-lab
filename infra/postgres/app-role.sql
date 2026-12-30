@@ -10,7 +10,7 @@ REVOKE UPDATE (encrypt_count) ON dek FROM lab_app;
 GRANT CONNECT ON DATABASE cryptolab TO lab_app;
 GRANT USAGE ON SCHEMA public TO lab_app;
 
-GRANT SELECT ON tenant, app_user, access_grant TO lab_app;  -- 허가는 조회만. 앱이 스스로 허가를 만들 수 없다
+GRANT SELECT ON tenant, app_user, access_grant, service_state TO lab_app;  -- 허가는 조회만. 앱이 스스로 허가를 만들 수 없다
 GRANT SELECT, INSERT ON record TO lab_app;
 GRANT SELECT, INSERT, UPDATE (encrypt_count) ON dek TO lab_app;
 GRANT SELECT, UPDATE (settings, version, updated_by, updated_at) ON tenant_setting TO lab_app;
@@ -44,3 +44,13 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_audit;
 GRANT CONNECT ON DATABASE cryptolab TO lab_audit;
 GRANT USAGE ON SCHEMA public TO lab_audit;
 GRANT SELECT ON audit_event TO lab_audit;
+
+-- 계정 상태 사본 전용 계정 lab_state (DESIGN.md 22.3절). 필요한 칸만 읽는다. API 키 해시, 비밀 값, 문서는 볼 수 없다.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_state;
+GRANT CONNECT ON DATABASE cryptolab TO lab_state;
+GRANT USAGE ON SCHEMA public TO lab_state;
+GRANT SELECT (actor_id, status, epoch) ON account_auth TO lab_state;
+GRANT SELECT (actor_id, role) ON app_user TO lab_state;
+GRANT SELECT (actor_id, status, credential_id) ON otp_credential TO lab_state;
+GRANT SELECT (actor_id, recovery_id, reported_at) ON account_recovery TO lab_state;
+GRANT SELECT (tenant_id, blocked_at, blocked_reason) ON tenant TO lab_state;

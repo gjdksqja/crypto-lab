@@ -15,6 +15,7 @@ import pytest
 
 import backup
 import lab
+from conftest import open_without_cleanup
 from test_iso import can_connect, networks
 
 R_DB, R_KMS, R_APP = (f"crypto-lab-restore-{n}-1" for n in ("postgres", "openbao", "app-a"))
@@ -102,6 +103,7 @@ def test_b01_restore(evidence, saved):
         evidence.step("복원 환경 안에서 접속 (대조)", connected=inside)
         assert len(outside) == 12 and not any(outside.values()) and all(inside.values())
 
+        open_without_cleanup()
         key = lab.api_keys()["alice"]["api_key"]
         status, _ = lab.http("POST", f"{backup.RESTORE_APP}/api/records",
                              {"doc_no": "B01-write", "field_name": "contact", "value": "승인 전 저장"},
@@ -109,7 +111,7 @@ def test_b01_restore(evidence, saved):
         unchanged = backup.db_state(backup.RESTORE) == before[0]
         can_modify = lab.psql("SELECT has_column_privilege('lab_app', 'record', 'ct', 'UPDATE');", backup.RESTORE)
         evidence.step("승인 전 저장 시도", status=status, restored_db_unchanged=unchanged, app_can_modify_ciphertext=can_modify)
-        assert status >= 400 and unchanged and can_modify == "f"
+        assert status == 500 and unchanged and can_modify == "f"
 
         with pytest.raises(RuntimeError, match="이미 있습니다"):
             backup.restore(source)

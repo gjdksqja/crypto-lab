@@ -12,7 +12,7 @@ import pytest
 
 import backup
 import lab
-from conftest import PAIR_ACTOR as ACTOR, PAIR_TENANT as TENANT, RUN_ID
+from conftest import PAIR_ACTOR as ACTOR, PAIR_TENANT as TENANT, RUN_ID, open_without_cleanup
 
 
 @pytest.mark.scenario("B03", "옛 키 백업 + 옛 DB 백업: 문서는 모두 읽히지만 백업 뒤의 변경은 없다")
@@ -33,6 +33,7 @@ def test_b03_past_point(evidence, pairs):
         assert result["tables_changed_since"] == ["dek", "record", "access_grant"]
         assert result["kek_rotated_since"] == [lab.TENANTS[TENANT]]
 
+        open_without_cleanup()
         old, new = ([lab.read_doc(ACTOR, no, base=backup.RESTORE_APP) for no in docs] for docs in (pairs.old_docs, pairs.new_docs))
         old_ok = [(s, b.get("value")) for s, b in old] == [(200, text) for text in pairs.old_docs.values()]
         evidence.step("백업 전에 저장한 문서", status=[s for s, _ in old], text_matches=old_ok)

@@ -63,6 +63,12 @@ def pairs(tmp_path_factory) -> Pairs:
     return Pairs(first, second, old_docs, new_docs, (kek0, kek1), grant, (backup.db_state(), backup.kek_versions()))
 
 
+def open_without_cleanup() -> None:
+    """복원 환경을 정리하지 않고 억지로 연다. 막혀 있을 때는 볼 수 없는 것(되살아난 권한, DB 권한)을 확인하는 시험에서만 쓴다."""
+    import backup
+    lab.psql("UPDATE service_state SET hold = false;", backup.RESTORE)
+
+
 @contextmanager
 def temp_servers(specs: dict[str, tuple[int, dict[str, str | None]]]):
     """app-b 와 같은 이미지·설정에 환경 변수만 다른 임시 서버. {이름: (포트, 환경 변수)}

@@ -75,7 +75,23 @@ services:
       <<: *app-env
       LAB_INSTANCE_ID: app-b
 
-  # 재암호화: 평소에는 뜨지 않는다. `python scripts/lab.py reencrypt` 가 한 번 실행하고 끝낸다
+  # 최신 계정 상태를 DB 와 백업 밖에 적어 둔다 (DESIGN.md 22.3절). 회사의 인사 시스템이나 통합 로그인을 대신한다
+  state-copy:
+    image: postgres:17-alpine      # psql 과 sh 만 쓴다
+    entrypoint: ["sh", "/job/run.sh"]
+    user: postgres
+    networks: [db-net]
+    mem_limit: 64m
+    memswap_limit: 64m
+    env_file:
+      - ../crypto-lab-secrets/state-db.env   # 계정 상태만 읽는 전용 DB 계정 (lab_state)
+    volumes:
+      - ./infra/state-copy:/job:ro
+      - ../crypto-lab-state:/state
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   relay:                           # 중계 서버. DB와 키 서버에 닿지 않고 앱에 전달만 한다 (DESIGN.md 17절)
     build:
       context: ./relay
@@ -100,6 +116,7 @@ services:
       - "127.0.0.1:8090:8080"
     depends_on: [relay]
 
+  # 재암호화: 평소에는 뜨지 않는다. `python scripts/lab.py reencrypt` 가 한 번 실행하고 끝낸다
   reencrypt:
     <<: *app
     profiles: ["job"]

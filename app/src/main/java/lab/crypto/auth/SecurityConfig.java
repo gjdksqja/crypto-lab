@@ -46,12 +46,12 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts, Accounts accounts,
+    SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts, ServiceState service, Accounts accounts,
             LoginProperties props, AuditLog audit) throws Exception {
         return http
                 .securityContext(c -> c.securityContextRepository(contexts))
                 // CallerFilter 는 @Component 로 만들지 않는다. 그러면 체인 밖에서 한 번 더 실행된다
-                .addFilterBefore(new CallerFilter(accounts, props, audit), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new CallerFilter(service, accounts, props, audit), AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/health").permitAll()

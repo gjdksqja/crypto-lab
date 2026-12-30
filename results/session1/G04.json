@@ -1,0 +1,67 @@
+{
+  "scenario_id": "G04",
+  "title": "정상 사용자는 쓰던 휴대폰으로 들어오고, 분실한 사람은 승인을 받아 돌아온다",
+  "started_at": "2026-12-30T16:11:16.371660+00:00",
+  "steps": [
+    {
+      "step": "쓰던 휴대폰으로 로그인",
+      "oscar": [
+        200,
+        null
+      ],
+      "alice": [
+        200,
+        null
+      ],
+      "listed": [
+        [
+          "olga",
+          "REPORTED"
+        ]
+      ]
+    },
+    {
+      "step": "alice",
+      "own": [
+        200,
+        null
+      ],
+      "own_text_matches": true,
+      "other_company": [
+        403,
+        "FORBIDDEN_TENANT"
+      ],
+      "create": [
+        201,
+        null
+      ],
+      "read_back": true
+    },
+    {
+      "step": "olga",
+      "results": {
+        "승인": [
+          204,
+          null
+        ],
+        "등록": [
+          200,
+          null
+        ],
+        "확인": [
+          204,
+          null
+        ],
+        "로그인": [
+          200,
+          null
+        ],
+        "설정 변경": [
+          200,
+          null
+        ]
+      }
+    }
+  ],
+  "finished_at": "2026-12-30T16:11:31.584162+00:00"
+}

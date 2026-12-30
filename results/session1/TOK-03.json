@@ -1,0 +1,34 @@
+{
+  "scenario_id": "TOK-03",
+  "title": "백업 뒤에 폐기한 토큰은 복원하면 되살아나고, 정리하면 모두 끊긴다",
+  "started_at": "2026-12-30T16:10:57.217331+00:00",
+  "steps": [
+    {
+      "step": "원본에서 폐기한 뒤 복원한 OpenBao 에서 사용",
+      "status_before_cleanup": {
+        "app": 400,
+        "kms-admin": 200,
+        "backup": 200,
+        "root": 200
+      },
+      "status_after_cleanup": {
+        "app": 403,
+        "kms-admin": 403,
+        "backup": 403,
+        "root": 403
+      },
+      "revoked": 7,
+      "policies_removed": 1
+    },
+    {
+      "step": "원본의 토큰",
+      "status": {
+        "app": 400,
+        "kms-admin": 200,
+        "backup": 200,
+        "root": 200
+      }
+    }
+  ],
+  "finished_at": "2026-12-30T16:10:57.217846+00:00"
+}
