@@ -1,7 +1,7 @@
 {
   "scenario_id": "ENV-01",
   "title": "OpenBao 재시작 후에도 Raft 저장소의 키와 데이터 유지",
-  "started_at": "2026-12-31T03:42:09.380832+00:00",
+  "started_at": "2026-12-31T04:01:20.633809+00:00",
   "steps": [
     {
       "step": "GET /v1/transit/keys/tenant-a-kek before restart",
@@ -18,12 +18,12 @@
     },
     {
       "step": "GET record created before restart",
-      "record_id": "af29a1b7-d5e1-47bb-a308-cc60c1a80889",
+      "record_id": "034a8c42-6c53-44a9-a41d-037834ca9143",
       "status": 200,
       "audit_kms_ops": [
         "unwrap:tenant-a-kek:v1"
       ]
     }
   ],
-  "finished_at": "2026-12-31T03:42:15.634845+00:00"
+  "finished_at": "2026-12-31T04:01:26.330392+00:00"
 }

@@ -1,11 +1,11 @@
 {
   "scenario_id": "B01",
   "title": "짝이 맞는 키와 DB 백업을 빈 환경에 복원",
-  "started_at": "2026-12-31T03:28:02.555203+00:00",
+  "started_at": "2026-12-31T03:47:14.470066+00:00",
   "steps": [
     {
       "step": "복원",
-      "seconds": 40.3,
+      "seconds": 42.5,
       "versions": {
         "openbao": "2.7.3",
         "postgres": "17.12"
@@ -14,7 +14,7 @@
         "auth-otp-kek": 1,
         "tenant-a-kek": 1,
         "tenant-b-kek": 1,
-        "tenant-c-kek": 49
+        "tenant-c-kek": 51
       }
     },
     {
@@ -23,7 +23,7 @@
       "tables_changed_since": [],
       "kek_rotated_since": [],
       "missing_kek": [],
-      "documents": 15840,
+      "documents": 16341,
       "documents_differ": 0,
       "documents_blocked_same_ciphertext": 0,
       "documents_without_key": 0,
@@ -33,17 +33,17 @@
       "access_reopened": [],
       "differ_for_other_reason": {},
       "readable_without_key": 0,
-      "readable": 15630,
+      "readable": 16126,
       "unreadable_in_both": {
-        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 210
+        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 215
       },
       "fixed_documents": 200,
       "fixed_documents_correct": 200
     },
     {
       "step": "감사 기록 건수",
-      "at_backup": 638500,
-      "restored": 638500
+      "at_backup": 655800,
+      "restored": 655800
     },
     {
       "step": "복원 환경에서 원본으로 접속",
@@ -80,5 +80,5 @@
       "unchanged": true
     }
   ],
-  "finished_at": "2026-12-31T03:29:21.855726+00:00"
+  "finished_at": "2026-12-31T03:48:38.986128+00:00"
 }

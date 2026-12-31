@@ -14,7 +14,7 @@ from threading import Barrier
 import pytest
 
 import lab
-from idp import audit_rows, call, confirm, enroll, enter, now_step, reset_otp, secret_of, sessions, totp
+from idp import audit_rows, call, confirm, enroll, enter, now_step, reset_otp, secret_of, same_sessions, sessions, totp
 from test_o01 import ACTOR, RELAY_HEADERS, answer, register, ticket, wrong
 
 ROUNDS = 20
@@ -70,8 +70,8 @@ def test_o02_accepted_time(evidence):
     before = sessions()
     # 쓴 숫자와, 그보다 앞 구간의 아직 쓰지 않은 숫자는 받지 않는다
     again, older = enter(ticket(), totp(secret, step)), enter(ticket(), totp(secret, step - 1))
-    evidence.step("성공 → 같은 숫자 → 그 앞 구간 숫자", results=[answer(r) for r in (first, again, older)], sessions_unchanged=sessions() == before)
-    assert [answer(r) for r in (first, again, older)] == [(200, None), (401, "OTP_USED"), (401, "OTP_USED")] and sessions() == before
+    evidence.step("성공 → 같은 숫자 → 그 앞 구간 숫자", results=[answer(r) for r in (first, again, older)], sessions_unchanged=same_sessions(before))
+    assert [answer(r) for r in (first, again, older)] == [(200, None), (401, "OTP_USED"), (401, "OTP_USED")] and same_sessions(before)
 
 
 @pytest.mark.scenario("O02-expiry", "만료된 대기표, 등록 번호, 확인하지 않은 등록은 쓸 수 없다")
@@ -84,7 +84,7 @@ def test_o02_expired(evidence):
     lab.psql(f"UPDATE login_ticket SET expires_at = {past} WHERE actor_id = '{ACTOR}';")
     expired, unknown = enter(t, totp(secret)), enter("x" * 43, totp(secret))
     evidence.step("맞는 숫자를 만료된 대기표, 없는 대기표로", results=[answer(expired), answer(unknown)], new_sessions=len(sessions() - before))
-    assert answer(expired) == answer(unknown) == (401, "LOGIN_TICKET_INVALID") and sessions() == before
+    assert answer(expired) == answer(unknown) == (401, "LOGIN_TICKET_INVALID") and same_sessions(before)
 
     reset_otp(ACTOR)
     t, code = ticket(), lab.issue_enroll_code(ACTOR)
@@ -152,7 +152,7 @@ def test_o03_many_guesses_at_once(evidence):
     right = enter(t, totp(secret))
     evidence.step("틀린 숫자 20개 동시 → 맞는 숫자", results={str(k): v for k, v in results.items()}, right=answer(right),
                   new_sessions=len(sessions() - before))
-    assert results == {(401, "OTP_INVALID"): 5, (429, "OTP_LOCKED"): 15} and answer(right) == (429, "OTP_LOCKED") and sessions() == before
+    assert results == {(401, "OTP_INVALID"): 5, (429, "OTP_LOCKED"): 15} and answer(right) == (429, "OTP_LOCKED") and same_sessions(before)
 
 
 @pytest.mark.scenario("O04", "앱을 다시 시작해도 쓴 숫자는 다시 쓸 수 없다")

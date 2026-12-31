@@ -100,6 +100,8 @@ def decide(c: Change, caller: str, target: dict | None, requester: dict | None) 
             raise Denied("SELF_NOT_ALLOWED")
     if not target:
         raise Denied("ACCOUNT_NOT_FOUND")
+    if c.kind == "SET_ROLE" and not (c.reason and c.reason.strip()):  # 운영자는 남의 계정을 열 수 있으므로 왜 지정했는지 남긴다
+        raise Denied("REASON_REQUIRED")
     if c.kind in ("REPORT_LOST", "REOPEN"):
         if c.requested_by != c.actor_id:
             raise Denied("NOT_OWNER")

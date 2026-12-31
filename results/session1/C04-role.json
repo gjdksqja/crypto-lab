@@ -1,0 +1,44 @@
+{
+  "scenario_id": "C04-role",
+  "title": "운영자를 지정하면 지시한 사람과 이유가 남고, 빠뜨리면 지정되지 않는다",
+  "started_at": "2026-12-31T04:10:17.896755+00:00",
+  "steps": [
+    {
+      "step": "빠뜨린 요청",
+      "exit_codes": {
+        "지시한 사람 없음": 2,
+        "이유 없음": 2,
+        "빈 이유": 1
+      },
+      "eam": [
+        "REASON_REQUIRED",
+        "REASON_REQUIRED"
+      ],
+      "logged": [
+        [
+          "DENY",
+          "REASON_REQUIRED"
+        ],
+        [
+          "DENY",
+          "REASON_REQUIRED"
+        ]
+      ],
+      "role": "MEMBER"
+    },
+    {
+      "step": "둘 다 적은 요청",
+      "exit_code": 0,
+      "logged": [
+        [
+          "service-owner",
+          "C04 시험 20261231T040858Z: 회사 B에 운영자가 없음",
+          "MEMBER",
+          "OPERATOR"
+        ]
+      ],
+      "role": "OPERATOR"
+    }
+  ],
+  "finished_at": "2026-12-31T04:10:20.078136+00:00"
+}

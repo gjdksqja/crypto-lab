@@ -91,7 +91,7 @@ def sweep_original() -> None:
     """원본을 시험 전으로 되돌린다. 앞선 실행이 중간에 멈췄어도 부를 수 있다."""
     for actor in ("olga", "oscar", "alice", "amy"):
         reset_account(actor)
-    lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER")
+    lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER", reason="G 시험")
     lab.unblock_tenant("tenant-c")
     lab.http("DELETE", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}", token=lab.root_token())
 
@@ -110,7 +110,7 @@ def g(tmp_path_factory):
         s.cookies = {a: login(id_token(a)).cookie for a in ("olga", "oscar", "alice", "amy")}
         s.phones = {a: idp._phones[a] for a in s.cookies}
         s.grant = lab.grant_access("alice", "tenant-b", "G01 시험", "manager", doc_no=DOC_B)
-        lab.eam_change("SET_ROLE", "bob", "tests", role="OPERATOR")
+        lab.eam_change("SET_ROLE", "bob", "tests", role="OPERATOR", reason="G 시험")
         root = lab.root_token()
         lab.http("PUT", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}",
                  {"policy": 'path "transit/keys/*" { capabilities = ["read"] }'}, token=root)
@@ -132,7 +132,7 @@ def g(tmp_path_factory):
         assert (reported.status, approved.status, confirmed.status) == (201, 204, 204)
         assert call("POST", "/route-T1/auth/logout", cookie=s.cookies["alice"]).status == 204
         assert lab.disable_account("amy") and lab.revoke_access(s.grant) and lab.block_tenant("tenant-c", "G01 시험")
-        lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER")
+        lab.eam_change("SET_ROLE", "bob", "tests", role="MEMBER", reason="G 시험")
         # 정지됐다가 풀린 사람: 세대 번호는 올랐지만 휴대폰은 그대로다. 복원한 뒤에도 쓰던 휴대폰으로 들어와야 한다
         assert [suspend("alice", kind) for kind in ("SUSPEND", "RELEASE")] == ["ALLOW"] * 2
         lab.http("DELETE", f"{lab.BAO_ADDR}/v1/sys/policies/acl/{OLD_POLICY}", token=root)

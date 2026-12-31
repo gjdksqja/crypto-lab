@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 import lab
 from conftest import RUN_ID
-from idp import Reply, audit_rows, call, enter, fresh_code, id_token, identify, login, private_key, rs256, sessions
+from idp import Reply, audit_rows, call, enter, fresh_code, id_token, identify, login, private_key, rs256, same_sessions, sessions
 
 DOC = f"T02-{RUN_ID}"
 
@@ -112,7 +112,7 @@ def test_t02_no_audit_no_session(evidence):
     finally:
         lab.psql("GRANT INSERT ON audit_event TO lab_app;")
     evidence.step("감사 표에 쓸 수 없을 때 로그인", http=reply.status, reason=reply.reason, new_sessions=len(sessions() - before))
-    assert (reply.status, reply.reason, reply.set_cookie) == (503, "AUDIT_UNAVAILABLE", None) and sessions() == before
+    assert (reply.status, reply.reason, reply.set_cookie) == (503, "AUDIT_UNAVAILABLE", None) and same_sessions(before)
 
 
 @pytest.mark.scenario("T02-access", "로그인했어도 업무 권한이 없는 문서와 다른 경로는 거부된다")
@@ -164,7 +164,7 @@ def test_t02_login_is_all_or_nothing(evidence):
         finally:
             lab.psql(f"GRANT INSERT ON {table} TO lab_app;")
         rows = [[e["result"], e["reason_code"]] for e in audit_rows(failed.request_id) if e["action"] == "auth.login"]
-        unchanged = sessions() == before
+        unchanged = same_sessions(before)
         old_works = alive(old)
         counted = lab.psql("SELECT failed_count FROM otp_credential WHERE actor_id = 'alice' AND status = 'ACTIVE';")
         retry = enter(ticket, code)  # 다시 쓸 수 있게 된 뒤, 같은 대기표와 숫자로

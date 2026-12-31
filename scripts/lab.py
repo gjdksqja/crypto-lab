@@ -13,7 +13,7 @@
     python scripts/lab.py audit --actor alice --hours 1   # 감사 기록 조회 (--doc, --tenant, --failed, --request)
     python scripts/lab.py audit-match [--hours 1] | audit-alerts [--hours 24]   # 앱과 키 서버의 기록 맞춰 보기, 경보 규칙
     python scripts/lab.py grants | revoke --id <grant_id>   # 예외 허가 목록, 회수
-    python scripts/lab.py changes [--actor alice] | set-role --actor bob --role OPERATOR   # 계정 변경 요청 기록(EAM), 역할 변경
+    python scripts/lab.py changes [--actor alice] | set-role --actor bob --role OPERATOR --by <지시한 사람> --reason <이유>   # 계정 변경 요청 기록(EAM), 역할 변경
     python scripts/lab.py tokens | token-rotate app|kms-admin|backup | token-prune   # 토큰의 남은 기간, 교체, 주인 없는 토큰 폐기
     python scripts/lab.py <단계>       # bootstrap | up | init | setup-kms | migrate | app | users | seed
 
@@ -543,11 +543,12 @@ def eam_change(kind: str, actor: str | None, requested_by: str = "lab.py", key: 
 
 
 def list_changes(actor: str | None, limit: int) -> None:
-    print("시각 | 보낸 곳 | 요청한 사람 | 요청 | 계정 | 결과 | 사유 코드 | 전 -> 후 | 반영 | 요청 번호")
+    print("시각 | 보낸 곳 | 요청한 사람 | 요청 | 계정 | 결과 | 사유 코드 | 전 -> 후 | 반영 | 이유 | 요청 번호")
     where = f"WHERE actor_id = {quote(actor)}" if actor else ""
     print(psql("SELECT to_char(at AT TIME ZONE 'Asia/Seoul', 'MM-DD HH24:MI:SS'), caller, requested_by, kind, coalesce(actor_id, tenant_id), result, coalesce(reason_code, '-'), "
-               "coalesce(before->>'status', '-') || ' -> ' || coalesce(after->>'status', '-'), "
-               "CASE WHEN result = 'DENY' THEN '-' WHEN applied_at IS NULL THEN '안 됨' ELSE '됨' END, coalesce(request_id::text, '-') "
+               "coalesce(before->>'status', '-') || ' -> ' || coalesce(after->>'status', '-') || CASE WHEN before->>'role' <> after->>'role' "
+               "THEN ', ' || (before->>'role') || ' -> ' || (after->>'role') ELSE '' END, "
+               "CASE WHEN result = 'DENY' THEN '-' WHEN applied_at IS NULL THEN '안 됨' ELSE '됨' END, coalesce(reason, '-'), coalesce(request_id::text, '-') "
                f"FROM change_log {where} ORDER BY at DESC LIMIT {int(limit)};", service="eam-db") or "기록 없음")
 
 
@@ -887,6 +888,8 @@ def main() -> None:
     sr = sub.add_parser("set-role", help="역할 바꾸기")
     sr.add_argument("--actor", required=True)
     sr.add_argument("--role", required=True, choices=("MEMBER", "OPERATOR"))
+    sr.add_argument("--by", required=True, help="지시한 사람")
+    sr.add_argument("--reason", required=True, help="이유. 분실 신고 때문이면 신고 번호도 적는다")
     sub.add_parser("restore-down", help="복원 환경 삭제 (원본은 그대로)")
     sub.add_parser("tokens", help="OpenBao 토큰의 남은 기간과 주인 없는 토큰")
     sub.add_parser("token-rotate", help="새 토큰으로 바꾸고 옛 토큰을 폐기").add_argument("name", choices=TOKENS)
@@ -914,7 +917,10 @@ def main() -> None:
     elif args.step == "changes":
         list_changes(args.actor, args.limit)
     elif args.step == "set-role":
-        log("역할 변경 완료" if eam_change("SET_ROLE", args.actor, role=args.role)["result"] == "ALLOW" else "바꿀 것이 없거나 없는 계정")
+        done = eam_change("SET_ROLE", args.actor, args.by, role=args.role, reason=args.reason)
+        if done["result"] != "ALLOW":
+            raise SystemExit(f"[lab] 역할을 바꾸지 않음: {done['reason_code']}")
+        log("역할 변경 완료")
     elif args.step == "recoveries":
         list_recoveries()
     elif args.step == "disable":

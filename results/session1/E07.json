@@ -1,33 +1,11 @@
 {
   "scenario_id": "E07",
   "title": "로그인이 계정을 확인한 뒤 저장하기 전에 정지가 끼어들어도 쓸 수 있는 세션이 남지 않는다",
-  "started_at": "2026-12-31T03:34:11.447082+00:00",
+  "started_at": "2026-12-31T04:09:56.569924+00:00",
   "steps": [
     {
       "step": "정지가 먼저 줄 섬",
       "rounds": [
-        {
-          "entered": [
-            403,
-            "ACCOUNT_SUSPENDED"
-          ],
-          "suspended": [
-            200,
-            true
-          ],
-          "new_sessions": 0,
-          "queued": 2,
-          "copy_while_waiting": "ACTIVE",
-          "held_seconds": 0.05,
-          "logged": [
-            [
-              "auth.login",
-              "DENY",
-              "ACCOUNT_SUSPENDED"
-            ]
-          ],
-          "code_used": false
-        },
         {
           "entered": [
             403,
@@ -71,6 +49,28 @@
             ]
           ],
           "code_used": false
+        },
+        {
+          "entered": [
+            403,
+            "ACCOUNT_SUSPENDED"
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 0,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.06,
+          "logged": [
+            [
+              "auth.login",
+              "DENY",
+              "ACCOUNT_SUSPENDED"
+            ]
+          ],
+          "code_used": false
         }
       ]
     },
@@ -89,7 +89,7 @@
           "new_sessions": 1,
           "queued": 2,
           "copy_while_waiting": "ACTIVE",
-          "held_seconds": 0.09,
+          "held_seconds": 0.08,
           "logged": [
             [
               "auth.login",
@@ -134,7 +134,7 @@
           "new_sessions": 1,
           "queued": 2,
           "copy_while_waiting": "ACTIVE",
-          "held_seconds": 0.06,
+          "held_seconds": 0.05,
           "logged": [
             [
               "auth.login",
@@ -179,7 +179,7 @@
           "new_sessions": 1,
           "queued": 2,
           "copy_while_waiting": "ACTIVE",
-          "held_seconds": 0.06,
+          "held_seconds": 0.08,
           "logged": [
             [
               "auth.login",
@@ -215,5 +215,5 @@
       ]
     }
   ],
-  "finished_at": "2026-12-31T03:34:31.437997+00:00"
+  "finished_at": "2026-12-31T04:10:16.459837+00:00"
 }

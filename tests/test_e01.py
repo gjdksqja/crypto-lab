@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -338,3 +339,32 @@ def test_e07_suspended_while_logging_in(evidence):
         assert (r["queued"], r["suspended"].body, r["released"]) == (2, {"applied": True}, {"applied": True})
         assert (answer(r["entered"]), r["new_sessions"], r["code_used"]) == (OK, 1, True) and r["logged"] == [("auth.login", "ALLOW", None)]
         assert r["session_after_suspend"] == r["session_after_release"] == [GONE] * 2
+
+
+@pytest.mark.scenario("C04-role", "운영자를 지정하면 지시한 사람과 이유가 남고, 빠뜨리면 지정되지 않는다")
+def test_c04_role_needs_reason(evidence):
+    actor, by, reason = "bob", "service-owner", f"C04 시험 {RUN_ID}: 회사 B에 운영자가 없음"
+
+    def role() -> str:
+        return lab.psql(f"SELECT role FROM app_user WHERE actor_id = '{actor}';")
+
+    def cli(*args: str) -> int:
+        return subprocess.run([sys.executable, str(lab.ROOT / "scripts" / "lab.py"), "set-role", "--actor", actor, "--role", "OPERATOR", *args],
+                              capture_output=True, cwd=lab.ROOT).returncode
+
+    assert role() == "MEMBER"
+    try:
+        exits = {"지시한 사람 없음": cli("--reason", reason), "이유 없음": cli("--by", by), "빈 이유": cli("--by", by, "--reason", " ")}
+        keys = [f"c04-{RUN_ID}-{i}" for i in range(2)]
+        direct_calls = [lab.eam_change("SET_ROLE", actor, by, key=k, role="OPERATOR", **extra)["reason_code"] for k, extra in zip(keys, ({}, {"reason": "  "}))]
+        logged = [(x["result"], x["reason_code"]) for x in changes(f"change_key LIKE 'c04-{RUN_ID}-%'")]
+        evidence.step("빠뜨린 요청", exit_codes=exits, eam=direct_calls, logged=logged, role=role())
+        assert list(exits.values()) == [2, 2, 1] and direct_calls == ["REASON_REQUIRED"] * 2
+        assert logged == [("DENY", "REASON_REQUIRED")] * 2 and role() == "MEMBER"
+
+        done = cli("--by", by, "--reason", reason)
+        rows = [(x["requested_by"], x["reason"], x["before"]["role"], x["after"]["role"]) for x in changes(f"kind = 'SET_ROLE' AND result = 'ALLOW' AND reason = '{reason}'")]
+        evidence.step("둘 다 적은 요청", exit_code=done, logged=rows, role=role())
+        assert done == 0 and rows == [(by, reason, "MEMBER", "OPERATOR")] and role() == "OPERATOR"
+    finally:
+        lab.eam_change("SET_ROLE", actor, "tests", role="MEMBER", reason="C04 시험 정리")

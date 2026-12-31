@@ -1,13 +1,13 @@
 {
   "scenario_id": "B02",
   "title": "옛 키 백업 + 새 DB 백업: 새 KEK 버전이 필요한 문서만 실패하고 부분 복구로 판정",
-  "started_at": "2026-12-31T03:29:36.476261+00:00",
+  "started_at": "2026-12-31T03:48:53.762287+00:00",
   "steps": [
     {
       "step": "K0 + D1 복원",
-      "seconds": 39.1,
-      "kek_version_needed": 50,
-      "kek_version_restored": 49
+      "seconds": 37.1,
+      "kek_version_needed": 52,
+      "kek_version_restored": 51
     },
     {
       "step": "원본과 비교",
@@ -20,7 +20,7 @@
       "missing_kek": [
         "tenant-c-kek"
       ],
-      "documents": 15846,
+      "documents": 16347,
       "documents_differ": 3,
       "documents_blocked_same_ciphertext": 0,
       "documents_without_key": 3,
@@ -30,9 +30,9 @@
       "access_reopened": [],
       "differ_for_other_reason": {},
       "readable_without_key": 0,
-      "readable": 15633,
+      "readable": 16129,
       "unreadable_in_both": {
-        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 210
+        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 215
       },
       "fixed_documents": 200,
       "fixed_documents_correct": 200
@@ -82,5 +82,5 @@
       "unchanged": true
     }
   ],
-  "finished_at": "2026-12-31T03:30:33.227393+00:00"
+  "finished_at": "2026-12-31T03:49:49.267761+00:00"
 }

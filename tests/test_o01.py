@@ -14,7 +14,7 @@ import audit_check
 import lab
 from conftest import RUN_ID, server_log, temp_servers
 from idp import (Reply, audit_rows, call, confirm, enroll, enter, id_token, identify, login, now_step, reset_otp, secret_of,
-                 sessions, totp)
+                 same_sessions, sessions, totp)
 
 ACTOR, OTHER = "amy", "alice"  # amy 는 이 시험에서만 쓴다
 RELAY_HEADERS = {"X-Lab-Relay-Key": "LAB_RELAY_KEY", "X-Lab-Tenant": "tenant-a"}
@@ -63,7 +63,7 @@ def test_o01_enroll_and_login(evidence):
     evidence.step("본인확인만 통과", http=first.status, fields=sorted(first.body), cookie_issued=first.set_cookie is not None,
                   read_with_ticket=tried, login_without_enrollment=answer(not_enrolled), new_sessions=len(sessions() - before))
     assert sorted(first.body) == ["ticket"] and first.set_cookie is None and set(tried) == {(401, "UNAUTHENTICATED")}
-    assert answer(not_enrolled) == (403, "OTP_NOT_ENROLLED") and sessions() == before
+    assert answer(not_enrolled) == (403, "OTP_NOT_ENROLLED") and same_sessions(before)
 
     mine, others = lab.issue_enroll_code(ACTOR), lab.issue_enroll_code(OTHER)
     refused = {"등록 번호 없이": enroll(t, None), "틀린 등록 번호로": enroll(t, "x" * 32), "남의 등록 번호로": enroll(t, others),
@@ -82,11 +82,11 @@ def test_o01_enroll_and_login(evidence):
     step = now_step()
     pending = enter(t, totp(secret, step))
     evidence.step("확인하기 전에 맞는 숫자로 로그인", result=answer(pending), new_sessions=len(sessions() - before))
-    assert answer(pending) == (403, "OTP_NOT_ENROLLED") and sessions() == before
+    assert answer(pending) == (403, "OTP_NOT_ENROLLED") and same_sessions(before)
 
     done = confirm(t, totp(secret, step))
     same = enter(t, totp(secret, step))
-    assert sessions() == before
+    assert same_sessions(before)
     entered = enter(t, totp(secret, step + 1))
     created = sessions() - before
     works = call("GET", doc, cookie=entered.cookie)
@@ -170,7 +170,7 @@ def test_o01_refusals(evidence):
     right = enter(t, totp(secret, now_step() + 1))
     lab.psql("UPDATE otp_credential SET locked_until = now() - interval '1 second' "
              f"WHERE actor_id = '{ACTOR}' AND status = 'ACTIVE';")  # 15분을 기다리는 대신 DB 의 시각을 앞당긴다
-    assert sessions() == before
+    assert same_sessions(before)
     later = enter(t, totp(secret, now_step() + 1))
     evidence.step("틀린 숫자 5번 → 맞는 숫자 → 막힌 시간이 지난 뒤", wrong=guesses, right=answer(right), after_lock=answer(later),
                   new_sessions=len(sessions() - before))

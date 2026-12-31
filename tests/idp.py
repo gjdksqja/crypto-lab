@@ -128,6 +128,7 @@ def secret_of(reply: Reply) -> bytes:
 
 
 ROUTES = {"tenant-a": "route-T1", "tenant-b": "route-T2"}
+_expiry: dict[str, int] = {}  # 지금까지 본 세션이 만료되는 시각 (밀리초)
 _phones: dict[str, bytes] = {}  # 이번 실행에서 등록한 비밀 값. 메모리에만 두고 파일이나 증거에 남기지 않는다
 _lock = threading.Lock()
 
@@ -158,7 +159,15 @@ def reset_account(actor: str) -> None:
 
 def sessions() -> set[str]:
     """지금 있는 세션. 세션 번호가 아니라 표의 기본 키라서 로그인에 쓸 수 없는 값이다."""
-    return set(lab.psql("SELECT primary_id FROM spring_session;").splitlines())
+    rows = dict(r.split("|") for r in lab.psql("SELECT primary_id, expiry_time FROM spring_session;").splitlines())
+    _expiry.update({i: int(at) for i, at in rows.items()})
+    return set(rows)
+
+
+def same_sessions(before: set[str]) -> bool:
+    """새로 생긴 세션도, 없어진 세션도 없는가. 앱은 매분 0초에 만료된 세션을 지우므로, 만료돼서 없어진 것은 세지 않는다."""
+    now = sessions()
+    return now <= before and all(_expiry[i] < time.time() * 1000 for i in before - now)
 
 
 def audit_rows(*request_ids: str) -> list[dict]:

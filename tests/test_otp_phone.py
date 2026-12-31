@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import lab
-from idp import now_step, reset_otp, sessions, totp
+from idp import now_step, reset_otp, same_sessions, sessions, totp
 from otp_phone import Registration
 
 ACTOR = "amy"  # ben 은 실제 휴대폰용이라 시험에서 건드리지 않는다
@@ -32,7 +32,7 @@ def test_phone_registration(evidence, capsys):
              "숫자가 아님": reg.confirm("12345"), "맞는 숫자": reg.confirm(totp(secret, step)),
              "같은 숫자로 로그인": reg.login(totp(secret, step)), "다음 숫자로 로그인": reg.login(totp(secret, step + 1))}
     evidence.step("등록과 로그인", results=steps, sessions_left=len(sessions() - before))
-    assert list(steps.values()) == ["OTP_INVALID", "BAD_REQUEST", None, "OTP_USED", None] and sessions() == before
+    assert list(steps.values()) == ["OTP_INVALID", "BAD_REQUEST", None, "OTP_USED", None] and same_sessions(before)
 
     with pytest.raises(RuntimeError, match="OTP_ALREADY_ENROLLED"):
         Registration(ACTOR).start()

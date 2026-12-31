@@ -1,7 +1,7 @@
 {
   "scenario_id": "AUD-01",
   "title": "요청마다 감사 기록이 정확히 한 건 남고 원문은 들어가지 않는다",
-  "started_at": "2026-12-31T03:27:37.543853+00:00",
+  "started_at": "2026-12-31T03:46:49.140909+00:00",
   "steps": [
     {
       "step": "저장",
@@ -11,7 +11,7 @@
         "ALLOW",
         null,
         "alice",
-        "AUD-20261231T032718Z"
+        "AUD-20261231T034629Z"
       ],
       "stdout_copy_matches": true
     },
@@ -23,7 +23,7 @@
         "ALLOW",
         null,
         "alice",
-        "AUD-20261231T032718Z"
+        "AUD-20261231T034629Z"
       ],
       "stdout_copy_matches": true
     },
@@ -35,7 +35,7 @@
         "ALLOW",
         null,
         "alice",
-        "AUD-20261231T032718Z"
+        "AUD-20261231T034629Z"
       ],
       "stdout_copy_matches": true
     },
@@ -47,7 +47,7 @@
         "DENY",
         "FORBIDDEN_TENANT",
         "bob",
-        "AUD-20261231T032718Z"
+        "AUD-20261231T034629Z"
       ],
       "stdout_copy_matches": true
     },
@@ -59,7 +59,7 @@
         "DENY",
         "RECORD_NOT_FOUND",
         "alice",
-        "AUD-20261231T032718Z-none"
+        "AUD-20261231T034629Z-none"
       ],
       "stdout_copy_matches": true
     },
@@ -71,7 +71,7 @@
         "DENY",
         "DOC_NO_CONFLICT",
         "alice",
-        "AUD-20261231T032718Z"
+        "AUD-20261231T034629Z"
       ],
       "stdout_copy_matches": true
     },
@@ -93,10 +93,10 @@
     },
     {
       "step": "최근 1시간 감사 기록에서 원문, 잠긴 키, API 키 검색",
-      "rows": 140,
+      "rows": 17440,
       "hits": 0,
       "doc_no_found": true
     }
   ],
-  "finished_at": "2026-12-31T03:27:40.180919+00:00"
+  "finished_at": "2026-12-31T03:46:51.930095+00:00"
 }

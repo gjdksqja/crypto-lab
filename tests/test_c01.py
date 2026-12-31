@@ -20,7 +20,7 @@ import pytest
 import idp
 import lab
 from conftest import RUN_ID, server_log
-from idp import ROUTES, audit_rows, call, confirm, enroll, enter, fresh_code, id_token, identify, login, now_step, reset_account, secret_of, sessions, totp
+from idp import ROUTES, audit_rows, call, confirm, enroll, enter, fresh_code, id_token, identify, login, now_step, reset_account, secret_of, same_sessions, sessions, totp
 
 TARGET, APPROVER = "olga", "oscar"  # 같은 회사의 운영자 두 명
 ROUNDS = 20
@@ -93,7 +93,7 @@ def test_c01_recovery(evidence):
     with pytest.raises(ValueError, match="승인되지 않은"):
         lab.issue_enroll_code(TARGET)
     evidence.step("승인 전", results=steps, enroll_code="발급 거부", new_sessions=len(sessions() - before))
-    assert list(steps.values()) == [TICKET_GONE, RECOVERING, (409, "RECOVERY_OPEN"), (403, "ENROLL_CODE_INVALID")] and sessions() == before
+    assert list(steps.values()) == [TICKET_GONE, RECOVERING, (409, "RECOVERY_OPEN"), (403, "ENROLL_CODE_INVALID")] and same_sessions(before)
 
     listed = call("GET", "/route-T1/api/recoveries", cookie=boss).body
     approved = approve(recovery, boss)
@@ -105,7 +105,7 @@ def test_c01_recovery(evidence):
     evidence.step("승인 → 등록, 확인 전", listed=[[r["actor_id"], r["status"]] for r in listed if r["recovery_id"] == recovery],
                   results=steps, state=state(TARGET), new_sessions=len(sessions() - before))
     assert list(steps.values()) == [(204, None), (403, "ENROLL_CODE_INVALID"), RECOVERING, (200, None), RECOVERING]
-    assert state(TARGET) == "RECOVERING|APPROVED" and sessions() == before
+    assert state(TARGET) == "RECOVERING|APPROVED" and same_sessions(before)
 
     confirmed = confirm(t, totp(secret, step))
     logged_in = enter(t, totp(secret, step + 1))
