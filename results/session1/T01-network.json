@@ -1,13 +1,13 @@
 {
   "scenario_id": "T01-network",
   "title": "중계 서버는 앱에만 닿고 DB 와 키 서버에는 닿지 않는다",
-  "started_at": "2026-12-30T17:28:21.076552+00:00",
+  "started_at": "2026-12-31T03:42:25.089819+00:00",
   "steps": [
     {
       "step": "중계 서버 -> DB, OpenBao",
       "connected": {
         "postgres (postgres)": false,
-        "postgres (172.20.0.2)": false,
+        "postgres (172.20.0.3)": false,
         "postgres (host.docker.internal)": false,
         "openbao (openbao)": false,
         "openbao (172.19.0.2)": false,
@@ -28,5 +28,5 @@
       ]
     }
   ],
-  "finished_at": "2026-12-30T17:28:21.775464+00:00"
+  "finished_at": "2026-12-31T03:42:25.756057+00:00"
 }

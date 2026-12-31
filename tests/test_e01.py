@@ -1,4 +1,4 @@
-"""E01~E04, E06 — 계정의 원본은 EAM 에 있고, 업무 DB 에는 사본만 있다 (기대 결과는 TESTS.md, 설계는 DESIGN.md 23절).
+"""E01~E04, E06, E07 — 계정의 원본은 EAM 에 있고, 업무 DB 에는 사본만 있다 (기대 결과는 TESTS.md, 설계는 DESIGN.md 23절).
 
 E05(업무 DB 복원)는 test_g01.py 가 확인한다.
 실행: .venv\\Scripts\\python -m pytest tests/test_e01.py -v
@@ -7,14 +7,17 @@ E05(업무 DB 복원)는 test_g01.py 가 확인한다.
 from __future__ import annotations
 
 import json
+import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 
 import idp
 import lab
 from conftest import RUN_ID, server_log
-from idp import audit_rows, call, confirm, enroll, enter, fresh_code, id_token, identify, login, reset_account, secret_of, totp
+from idp import audit_rows, call, confirm, enroll, enter, fresh_code, id_token, identify, login, reset_account, secret_of, sessions, totp
 from test_c01 import answer, approve, direct, epoch, on_both, report, state, ticket
 from test_db01 import sqlstates
 from test_iso import can_connect
@@ -264,3 +267,74 @@ def test_e06_half_done(evidence):
                   new_session=on_both("/api/settings", fresh), old_session=on_both("/api/settings", old))
     assert r.status == 204 and state(OTHER_BOSS) == "ACTIVE|COMPLETED" and [x["result"] for x in reopened] == ["ALLOW"]
     assert on_both("/api/settings", fresh) == [OK] * 2 and on_both("/api/settings", old) == [GONE] * 2
+
+
+@contextmanager
+def account_lock(actor: str):
+    """로그인과 EAM 이 함께 쓰는 잠금을 시험이 먼저 잡는다. 묻는 SQL 한 줄마다 답 한 줄을 돌려주는 함수를 준다.
+    EAM 은 이 잠금을 3초까지만 기다리므로 그 안에 풀어야 한다. 블록을 벗어나면 접속이 끊겨 저절로 풀린다."""
+    env = lab.read_env(lab.PG_ENV)
+    db = subprocess.Popen(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"], "-qtA"],
+                          cwd=lab.ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def ask(sql: str) -> str:
+        db.stdin.write(sql + "\n")
+        db.stdin.flush()
+        return db.stdout.readline().strip()
+
+    try:
+        assert ask(f"SELECT 'held' FROM (SELECT pg_advisory_lock(hashtextextended('account:{actor}', 0))) x;") == "held"
+        yield ask
+    finally:
+        db.stdin.close()
+        db.wait(10)
+        db.stdout.close()
+
+
+@pytest.mark.scenario("E07", "로그인이 계정을 확인한 뒤 저장하기 전에 정지가 끼어들어도 쓸 수 있는 세션이 남지 않는다")
+def test_e07_suspended_while_logging_in(evidence):
+    boss, other = login(id_token(BOSS)).cookie, login(id_token(OTHER_BOSS)).cookie
+    waiting = ("SELECT count(*) FROM pg_locks w JOIN pg_locks h USING (locktype, database, classid, objid, objsubid) "
+               "WHERE h.pid = pg_backend_pid() AND h.granted AND h.locktype = 'advisory' AND NOT w.granted;")
+
+    def collide(*order: str) -> dict:
+        """order 의 순서대로 잠금 앞에 줄을 세운 다음 한꺼번에 풀어 준다. PostgreSQL 은 기다린 순서대로 넘겨준다."""
+        reset_account(TARGET)
+        code, t, before = fresh_code(TARGET), ticket(TARGET), sessions()
+        jobs = {"정지": lambda: move("suspend", TARGET, boss),
+                "로그인": lambda: direct("app-a", "POST", "/auth/otp", {"ticket": t, "code": code})}
+        with ThreadPoolExecutor(2) as pool, account_lock(TARGET) as ask:
+            started, sent = time.monotonic(), {}
+            for place, name in enumerate(order, 1):
+                sent[name] = pool.submit(jobs[name])
+                lab.wait_for(name, lambda: int(ask(waiting)) >= place or sent[name].done(), timeout=2, interval=0.02)
+            queued, seen = int(ask(waiting)), ask(f"SELECT status FROM account_auth WHERE actor_id = '{TARGET}';")
+            held = round(time.monotonic() - started, 2)
+        entered, suspended = sent["로그인"].result(), sent["정지"].result()
+        return {"entered": entered, "suspended": suspended, "new_sessions": len(sessions() - before), "queued": queued, "copy_while_waiting": seen,
+                "held_seconds": held, "logged": [(e["action"], e["result"], e["reason_code"]) for e in audit_rows(entered.request_id)],
+                "code_used": lab.psql(f"SELECT last_step > 0 FROM otp_credential WHERE actor_id = '{TARGET}' AND status = 'ACTIVE';") == "t"}
+
+    def shown(r: dict) -> dict:
+        return r | {"entered": answer(r["entered"]), "suspended": (r["suspended"].status, r["suspended"].body.get("applied"))}
+
+    late = [collide("정지", "로그인") for _ in range(3)]
+    evidence.step("정지가 먼저 줄 섬", rounds=[shown(r) for r in late])
+    for r in late:
+        assert (r["queued"], r["copy_while_waiting"], r["suspended"].body) == (2, "ACTIVE", {"applied": True})
+        assert (answer(r["entered"]), r["new_sessions"], r["code_used"]) == (SUSPENDED, 0, False)
+        assert r["logged"] == [("auth.login", "DENY", "ACCOUNT_SUSPENDED")]
+
+    early = []
+    for _ in range(3):
+        r = collide("로그인", "정지")
+        old = r["entered"].cookie
+        r["session_after_suspend"] = old and on_both(NONE, old)
+        r["released"] = move("release", TARGET, other).body
+        r["session_after_release"] = old and on_both(NONE, old)
+        early.append(r)
+    evidence.step("로그인이 먼저 줄 섬", rounds=[shown(r) for r in early])
+    for r in early:
+        assert (r["queued"], r["suspended"].body, r["released"]) == (2, {"applied": True}, {"applied": True})
+        assert (answer(r["entered"]), r["new_sessions"], r["code_used"]) == (OK, 1, True) and r["logged"] == [("auth.login", "ALLOW", None)]
+        assert r["session_after_suspend"] == r["session_after_release"] == [GONE] * 2

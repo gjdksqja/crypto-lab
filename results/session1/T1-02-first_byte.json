@@ -1,30 +1,30 @@
 {
   "scenario_id": "T1-02-first_byte",
   "title": "DB에서 암호문을 변조하면 복호화 거부",
-  "started_at": "2026-12-30T17:27:53.324138+00:00",
+  "started_at": "2026-12-31T03:41:56.816575+00:00",
   "steps": [
     {
       "step": "POST /api/records",
       "actor": "alice",
-      "record_id": "5c0960b4-9b78-482b-bdde-1c44a2985117",
+      "record_id": "66c3cbbf-bff2-41ba-8444-1e81fd2d7c38",
       "status": 201
     },
     {
       "step": "GET before tamper",
-      "record_id": "5c0960b4-9b78-482b-bdde-1c44a2985117",
+      "record_id": "66c3cbbf-bff2-41ba-8444-1e81fd2d7c38",
       "status": 200
     },
     {
       "step": "DB tamper: first_byte (1 bit flip)",
-      "record_id": "5c0960b4-9b78-482b-bdde-1c44a2985117"
+      "record_id": "66c3cbbf-bff2-41ba-8444-1e81fd2d7c38"
     },
     {
       "step": "GET after tamper",
-      "record_id": "5c0960b4-9b78-482b-bdde-1c44a2985117",
+      "record_id": "66c3cbbf-bff2-41ba-8444-1e81fd2d7c38",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
       "response_has_value": false
     }
   ],
-  "finished_at": "2026-12-30T17:27:53.590460+00:00"
+  "finished_at": "2026-12-31T03:41:57.099934+00:00"
 }

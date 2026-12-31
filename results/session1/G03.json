@@ -1,7 +1,7 @@
 {
   "scenario_id": "G03",
   "title": "정리하고 열면 백업 뒤에 끊은 권한은 하나도 통하지 않는다",
-  "started_at": "2026-12-30T17:22:15.115087+00:00",
+  "started_at": "2026-12-31T03:35:54.713498+00:00",
   "steps": [
     {
       "step": "원본",
@@ -101,7 +101,7 @@
     },
     {
       "step": "정리하고 열기",
-      "seconds": 10.9,
+      "seconds": 10.8,
       "accounts": {
         "amy": "DISABLED",
         "ben": "ACTIVE",
@@ -119,11 +119,11 @@
         "oscar"
       ],
       "recoveries": {
-        "olga": "03dc66b4-1464-49a3-955e-8282f39ee4ba"
+        "olga": "7aaa409f-e015-45eb-845e-dd245a1ad253"
       },
       "roles_changed": 1,
       "accounts_not_in_backup": [],
-      "accounts_as_of": "2026-12-30T17:22:16.790738+00:00"
+      "accounts_as_of": "2026-12-31T03:35:56.394889+00:00"
     },
     {
       "step": "정리하고 연 뒤 같은 요청",
@@ -180,5 +180,5 @@
       "code_still_in_window": true
     }
   ],
-  "finished_at": "2026-12-30T17:22:29.256620+00:00"
+  "finished_at": "2026-12-31T03:36:08.772844+00:00"
 }

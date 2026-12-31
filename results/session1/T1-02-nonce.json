@@ -1,30 +1,30 @@
 {
   "scenario_id": "T1-02-nonce",
   "title": "DB에서 암호문을 변조하면 복호화 거부",
-  "started_at": "2026-12-30T17:27:53.885981+00:00",
+  "started_at": "2026-12-31T03:41:57.385002+00:00",
   "steps": [
     {
       "step": "POST /api/records",
       "actor": "alice",
-      "record_id": "6197c022-3998-41eb-96b8-476365794c84",
+      "record_id": "fac65294-554f-4b81-906b-0c8af8c2fd4d",
       "status": 201
     },
     {
       "step": "GET before tamper",
-      "record_id": "6197c022-3998-41eb-96b8-476365794c84",
+      "record_id": "fac65294-554f-4b81-906b-0c8af8c2fd4d",
       "status": 200
     },
     {
       "step": "DB tamper: nonce (1 bit flip)",
-      "record_id": "6197c022-3998-41eb-96b8-476365794c84"
+      "record_id": "fac65294-554f-4b81-906b-0c8af8c2fd4d"
     },
     {
       "step": "GET after tamper",
-      "record_id": "6197c022-3998-41eb-96b8-476365794c84",
+      "record_id": "fac65294-554f-4b81-906b-0c8af8c2fd4d",
       "status": 500,
       "reason_code": "DECRYPT_FAILED",
       "response_has_value": false
     }
   ],
-  "finished_at": "2026-12-30T17:27:54.170833+00:00"
+  "finished_at": "2026-12-31T03:41:57.675428+00:00"
 }

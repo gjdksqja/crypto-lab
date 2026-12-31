@@ -1,0 +1,219 @@
+{
+  "scenario_id": "E07",
+  "title": "로그인이 계정을 확인한 뒤 저장하기 전에 정지가 끼어들어도 쓸 수 있는 세션이 남지 않는다",
+  "started_at": "2026-12-31T03:34:11.447082+00:00",
+  "steps": [
+    {
+      "step": "정지가 먼저 줄 섬",
+      "rounds": [
+        {
+          "entered": [
+            403,
+            "ACCOUNT_SUSPENDED"
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 0,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.05,
+          "logged": [
+            [
+              "auth.login",
+              "DENY",
+              "ACCOUNT_SUSPENDED"
+            ]
+          ],
+          "code_used": false
+        },
+        {
+          "entered": [
+            403,
+            "ACCOUNT_SUSPENDED"
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 0,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.08,
+          "logged": [
+            [
+              "auth.login",
+              "DENY",
+              "ACCOUNT_SUSPENDED"
+            ]
+          ],
+          "code_used": false
+        },
+        {
+          "entered": [
+            403,
+            "ACCOUNT_SUSPENDED"
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 0,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.09,
+          "logged": [
+            [
+              "auth.login",
+              "DENY",
+              "ACCOUNT_SUSPENDED"
+            ]
+          ],
+          "code_used": false
+        }
+      ]
+    },
+    {
+      "step": "로그인이 먼저 줄 섬",
+      "rounds": [
+        {
+          "entered": [
+            200,
+            null
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 1,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.09,
+          "logged": [
+            [
+              "auth.login",
+              "ALLOW",
+              null
+            ]
+          ],
+          "code_used": true,
+          "session_after_suspend": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ],
+          "released": {
+            "applied": true
+          },
+          "session_after_release": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ]
+        },
+        {
+          "entered": [
+            200,
+            null
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 1,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.06,
+          "logged": [
+            [
+              "auth.login",
+              "ALLOW",
+              null
+            ]
+          ],
+          "code_used": true,
+          "session_after_suspend": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ],
+          "released": {
+            "applied": true
+          },
+          "session_after_release": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ]
+        },
+        {
+          "entered": [
+            200,
+            null
+          ],
+          "suspended": [
+            200,
+            true
+          ],
+          "new_sessions": 1,
+          "queued": 2,
+          "copy_while_waiting": "ACTIVE",
+          "held_seconds": 0.06,
+          "logged": [
+            [
+              "auth.login",
+              "ALLOW",
+              null
+            ]
+          ],
+          "code_used": true,
+          "session_after_suspend": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ],
+          "released": {
+            "applied": true
+          },
+          "session_after_release": [
+            [
+              401,
+              "SESSION_REVOKED"
+            ],
+            [
+              401,
+              "SESSION_REVOKED"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "finished_at": "2026-12-31T03:34:31.437997+00:00"
+}

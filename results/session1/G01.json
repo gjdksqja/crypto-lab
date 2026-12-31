@@ -1,7 +1,7 @@
 {
   "scenario_id": "G01",
   "title": "백업한 때의 문서는 모두 원본과 같고, 필요한 키가 모두 있다",
-  "started_at": "2026-12-30T17:22:15.110386+00:00",
+  "started_at": "2026-12-31T03:35:54.686817+00:00",
   "steps": [
     {
       "step": "원본과 비교",
@@ -19,22 +19,22 @@
       ],
       "kek_rotated_since": [],
       "missing_kek": [],
-      "documents": 15312,
+      "documents": 15853,
       "documents_differ": 0,
-      "documents_blocked_same_ciphertext": 13893,
+      "documents_blocked_same_ciphertext": 14388,
       "documents_without_key": 0,
       "documents_after_backup": {},
       "documents_after_backup_saved_at": [],
       "documents_only_in_restored": 0,
       "access_reopened": [
-        "grant cc0289b7-2bf1-40b0-bd96-4341857e676f",
+        "grant cd73beda-3a6c-4695-8d17-106a36256e99",
         "tenant tenant-c"
       ],
       "differ_for_other_reason": {},
       "readable_without_key": 0,
-      "readable": 15107,
+      "readable": 15643,
       "unreadable_in_both": {
-        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 205
+        "(500, 'DECRYPT_FAILED') -> (500, 'DECRYPT_FAILED')": 210
       },
       "fixed_documents": 200,
       "fixed_documents_correct": 200
@@ -45,5 +45,5 @@
       "restored": 1
     }
   ],
-  "finished_at": "2026-12-30T17:22:15.113512+00:00"
+  "finished_at": "2026-12-31T03:35:54.712435+00:00"
 }

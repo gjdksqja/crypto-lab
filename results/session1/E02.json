@@ -1,7 +1,7 @@
 {
   "scenario_id": "E02",
   "title": "운영자가 정지하면 다음 요청부터 막히고, 다른 운영자만 풀 수 있다",
-  "started_at": "2026-12-30T17:20:11.285372+00:00",
+  "started_at": "2026-12-31T03:33:25.077710+00:00",
   "steps": [
     {
       "step": "거부할 요청",
@@ -89,8 +89,8 @@
           "ACCOUNT_SUSPENDED"
         ]
       },
-      "origin": "SUSPENDED|41",
-      "copy": "SUSPENDED|41"
+      "origin": "SUSPENDED|59",
+      "copy": "SUSPENDED|59"
     },
     {
       "step": "다른 운영자가 해제",
@@ -189,5 +189,5 @@
       "log_has_request": true
     }
   ],
-  "finished_at": "2026-12-30T17:20:21.027653+00:00"
+  "finished_at": "2026-12-31T03:33:34.709767+00:00"
 }
